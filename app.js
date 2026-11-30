@@ -235,7 +235,7 @@
 
   // ---------- filters ----------
   const selects = {
-    fKota: "Kota", fKec: "Kecamatan", fKel: "Kelurahan", fType: "Store Type",
+    fKota: "Kota", fKel: "Kelurahan", fType: "Store Type",
     fAccess: "Store Access Type", fComm: "Retail Community", fTop: "Top Seller AMDK",
   };
   fillSelect($("fKota"), uniq(outlets, "Kota"));
@@ -244,12 +244,47 @@
   fillSelect($("fComm"), uniq(outlets, "Retail Community"));
   fillSelect($("fTop"), uniq(outlets, "Top Seller AMDK"));
 
+  // Kecamatan bisa dipilih lebih dari satu: daftar centang dengan pencarian.
+  const kecSel = new Set();
+  let kecOptions = [];
+  function renderKecLabel() {
+    const list = [...kecSel];
+    $("fKecLabel").textContent = !list.length ? "Semua"
+      : list.length <= 2 ? list.join(", ") : `${list.slice(0, 2).join(", ")} +${list.length - 2}`;
+  }
+  function renderKecList() {
+    const q = $("fKecSearch").value.trim().toLowerCase();
+    $("fKecList").innerHTML = kecOptions.filter(([k]) => !q || k.toLowerCase().includes(q))
+      .map(([k, c]) => `<label class="multi-opt"><input type="checkbox" value="${esc(k)}" ${kecSel.has(k) ? "checked" : ""}>
+        <span>${esc(k)}</span><small>${fmt.format(c)}</small></label>`).join("")
+      || '<p class="multi-empty">Tidak ada kecamatan yang cocok.</p>';
+  }
+  function setKecPanel(open) {
+    $("fKecPanel").hidden = !open;
+    $("fKecBtn").setAttribute("aria-expanded", String(open));
+    if (open && !matchMedia("(pointer: coarse)").matches) $("fKecSearch").focus();
+  }
+  $("fKecBtn").addEventListener("click", () => setKecPanel($("fKecPanel").hidden));
+  $("fKecSearch").addEventListener("input", renderKecList);
+  $("fKecList").addEventListener("change", (e) => {
+    if (!e.target.matches("input[type=checkbox]")) return;
+    if (e.target.checked) kecSel.add(e.target.value); else kecSel.delete(e.target.value);
+    renderKecLabel(); cascade(); apply();
+  });
+  $("fKecClear").addEventListener("click", () => {
+    kecSel.clear(); $("fKecSearch").value = "";
+    renderKecList(); renderKecLabel(); cascade(); apply();
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#fKec")) setKecPanel(false); });
+
   function cascade() {
     const kota = $("fKota").value;
     const byKota = kota ? outlets.filter((o) => o.Kota === kota) : outlets;
-    fillSelect($("fKec"), uniq(byKota, "Kecamatan"), true);
-    const kec = $("fKec").value;
-    fillSelect($("fKel"), uniq(kec ? byKota.filter((o) => o.Kecamatan === kec) : byKota, "Kelurahan"), true);
+    kecOptions = countBy(byKota, (o) => o.Kecamatan).sort((a, b) => a[0].localeCompare(b[0], "id"));
+    const avail = new Set(kecOptions.map(([k]) => k));
+    [...kecSel].forEach((k) => { if (!avail.has(k)) kecSel.delete(k); });
+    renderKecList(); renderKecLabel();
+    fillSelect($("fKel"), uniq(kecSel.size ? byKota.filter((o) => kecSel.has(o.Kecamatan)) : byKota, "Kelurahan"), true);
   }
   cascade();
 
@@ -268,7 +303,7 @@
   makeChips($("fCool"), COOLERS, state.coolers);
 
   Object.keys(selects).concat("fVisit", "fReason", "fRadius").forEach((id) => $(id).addEventListener("change", () => {
-    if (id === "fKota" || id === "fKec") cascade();
+    if (id === "fKota") cascade();
     apply();
   }));
   let t;
@@ -279,6 +314,7 @@
     $("fReason").value = "";
     $("fRadius").value = "";
     Object.keys(selects).forEach((id) => { $(id).value = ""; });
+    kecSel.clear(); $("fKecSearch").value = "";
     state.brands.clear(); state.coolers.clear();
     document.querySelectorAll(".chip.on").forEach((c) => c.classList.remove("on"));
     cascade(); apply();
@@ -294,7 +330,7 @@
   function activeFilterCount() {
     return [$("fSearch").value.trim(), $("fVisit").value, $("fReason").value, $("fRadius").value]
       .concat(Object.keys(selects).map((id) => $(id).value)).filter(Boolean).length
-      + state.brands.size + state.coolers.size;
+      + state.brands.size + state.coolers.size + (kecSel.size ? 1 : 0);
   }
 
   function apply(keepView) {
@@ -305,6 +341,7 @@
     const sel = Object.entries(selects).map(([id, key]) => [key, $(id).value]).filter(([, v]) => v);
     filtered = outlets.filter((o) => {
       if (q && !o._search.includes(q)) return false;
+      if (kecSel.size && !kecSel.has(o.Kecamatan)) return false;
       if (visit) {
         const k = statusKey(o);
         if (visit === "belum" ? k !== "todo" : visit === "sudah" ? k === "todo" : k !== visit) return false;

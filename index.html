@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=0ab2976135">
+<link rel="stylesheet" href="style.css?v=3dd6a5b88f">
 </head>
 <body>
 <header class="topbar">
@@ -84,7 +84,17 @@
       </select>
     </label>
     <label class="field"><span>Kota</span><select id="fKota"></select></label>
-    <label class="field"><span>Kecamatan</span><select id="fKec"></select></label>
+    <div class="field multi" id="fKec">
+      <span id="fKecTitle">Kecamatan <small>(bisa pilih lebih dari satu)</small></span>
+      <button type="button" class="multi-btn" id="fKecBtn" aria-expanded="false" aria-labelledby="fKecTitle fKecLabel"><span id="fKecLabel">Semua</span></button>
+      <div class="multi-panel" id="fKecPanel" hidden>
+        <div class="multi-tools">
+          <input type="search" id="fKecSearch" placeholder="Cari kecamatan" aria-label="Cari kecamatan">
+          <button type="button" class="link" id="fKecClear">Hapus pilihan</button>
+        </div>
+        <div class="multi-list" id="fKecList"></div>
+      </div>
+    </div>
     <label class="field"><span>Kelurahan</span><select id="fKel"></select></label>
     <label class="field"><span>Tipe Toko</span><select id="fType"></select></label>
     <label class="field"><span>Akses Jalan</span><select id="fAccess"></select></label>
@@ -207,6 +217,6 @@
 <script src="config.js?v=5202c1eca6"></script>
 <script src="data/hasil-dari-catatan.js?v=55c3298d23"></script>
 <script src="data/outlets.js?v=e7805a1ad4"></script>
-<script src="app.js?v=9a9cc75876"></script>
+<script src="app.js?v=d36795f898"></script>
 </body>
 </html>
