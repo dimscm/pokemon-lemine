@@ -235,7 +235,7 @@
 
   // ---------- filters ----------
   const selects = {
-    fKota: "Kota", fKec: "Kecamatan", fKel: "Kelurahan", fType: "Store Type",
+    fKota: "Kota", fKel: "Kelurahan", fType: "Store Type",
     fAccess: "Store Access Type", fComm: "Retail Community", fTop: "Top Seller AMDK",
   };
   fillSelect($("fKota"), uniq(outlets, "Kota"));
@@ -244,12 +244,47 @@
   fillSelect($("fComm"), uniq(outlets, "Retail Community"));
   fillSelect($("fTop"), uniq(outlets, "Top Seller AMDK"));
 
+  // Kecamatan bisa dipilih lebih dari satu: daftar centang dengan pencarian.
+  const kecSel = new Set();
+  let kecOptions = [];
+  function renderKecLabel() {
+    const list = [...kecSel];
+    $("fKecLabel").textContent = !list.length ? "Semua"
+      : list.length <= 2 ? list.join(", ") : `${list.slice(0, 2).join(", ")} +${list.length - 2}`;
+  }
+  function renderKecList() {
+    const q = $("fKecSearch").value.trim().toLowerCase();
+    $("fKecList").innerHTML = kecOptions.filter(([k]) => !q || k.toLowerCase().includes(q))
+      .map(([k, c]) => `<label class="multi-opt"><input type="checkbox" value="${esc(k)}" ${kecSel.has(k) ? "checked" : ""}>
+        <span>${esc(k)}</span><small>${fmt.format(c)}</small></label>`).join("")
+      || '<p class="multi-empty">Tidak ada kecamatan yang cocok.</p>';
+  }
+  function setKecPanel(open) {
+    $("fKecPanel").hidden = !open;
+    $("fKecBtn").setAttribute("aria-expanded", String(open));
+    if (open && !matchMedia("(pointer: coarse)").matches) $("fKecSearch").focus();
+  }
+  $("fKecBtn").addEventListener("click", () => setKecPanel($("fKecPanel").hidden));
+  $("fKecSearch").addEventListener("input", renderKecList);
+  $("fKecList").addEventListener("change", (e) => {
+    if (!e.target.matches("input[type=checkbox]")) return;
+    if (e.target.checked) kecSel.add(e.target.value); else kecSel.delete(e.target.value);
+    renderKecLabel(); cascade(); apply();
+  });
+  $("fKecClear").addEventListener("click", () => {
+    kecSel.clear(); $("fKecSearch").value = "";
+    renderKecList(); renderKecLabel(); cascade(); apply();
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#fKec")) setKecPanel(false); });
+
   function cascade() {
     const kota = $("fKota").value;
     const byKota = kota ? outlets.filter((o) => o.Kota === kota) : outlets;
-    fillSelect($("fKec"), uniq(byKota, "Kecamatan"), true);
-    const kec = $("fKec").value;
-    fillSelect($("fKel"), uniq(kec ? byKota.filter((o) => o.Kecamatan === kec) : byKota, "Kelurahan"), true);
+    kecOptions = countBy(byKota, (o) => o.Kecamatan).sort((a, b) => a[0].localeCompare(b[0], "id"));
+    const avail = new Set(kecOptions.map(([k]) => k));
+    [...kecSel].forEach((k) => { if (!avail.has(k)) kecSel.delete(k); });
+    renderKecList(); renderKecLabel();
+    fillSelect($("fKel"), uniq(kecSel.size ? byKota.filter((o) => kecSel.has(o.Kecamatan)) : byKota, "Kelurahan"), true);
   }
   cascade();
 
@@ -268,7 +303,7 @@
   makeChips($("fCool"), COOLERS, state.coolers);
 
   Object.keys(selects).concat("fVisit", "fReason", "fRadius").forEach((id) => $(id).addEventListener("change", () => {
-    if (id === "fKota" || id === "fKec") cascade();
+    if (id === "fKota") cascade();
     apply();
   }));
   let t;
@@ -279,6 +314,7 @@
     $("fReason").value = "";
     $("fRadius").value = "";
     Object.keys(selects).forEach((id) => { $(id).value = ""; });
+    kecSel.clear(); $("fKecSearch").value = "";
     state.brands.clear(); state.coolers.clear();
     document.querySelectorAll(".chip.on").forEach((c) => c.classList.remove("on"));
     cascade(); apply();
@@ -294,7 +330,7 @@
   function activeFilterCount() {
     return [$("fSearch").value.trim(), $("fVisit").value, $("fReason").value, $("fRadius").value]
       .concat(Object.keys(selects).map((id) => $(id).value)).filter(Boolean).length
-      + state.brands.size + state.coolers.size;
+      + state.brands.size + state.coolers.size + (kecSel.size ? 1 : 0);
   }
 
   function apply(keepView) {
@@ -305,6 +341,7 @@
     const sel = Object.entries(selects).map(([id, key]) => [key, $(id).value]).filter(([, v]) => v);
     filtered = outlets.filter((o) => {
       if (q && !o._search.includes(q)) return false;
+      if (kecSel.size && !kecSel.has(o.Kecamatan)) return false;
       if (visit) {
         const k = statusKey(o);
         if (visit === "belum" ? k !== "todo" : visit === "sudah" ? k === "todo" : k !== visit) return false;
@@ -320,6 +357,7 @@
     renderKpis(); renderMap(keepView); renderTable(); renderNearby();
     // Ringkasan cukup digambar saat tabnya dibuka.
     if (activeTab === "summary") renderSummary(); else summaryDirty = true;
+    if (activeTab === "monitor") renderMonitoring(); else monitorDirty = true;
     const n = activeFilterCount();
     $("filterCount").textContent = n;
     $("filterCount").hidden = !n;
@@ -327,6 +365,7 @@
   }
   let activeTab = "map";
   let summaryDirty = true;
+  let monitorDirty = true;
   // Dipanggil saat data kunjungan berubah: jangan geser peta atau halaman tabel.
   function refresh() { apply(true); }
 
@@ -629,6 +668,129 @@
     ].join("");
   }
 
+  const MON_AREA = "Kecamatan", MON_AREA_LABEL = "Kecamatan";
+  // ---------- monitoring ----------
+  // Hanya membaca data kunjungan yang sudah dimuat; tab ini tidak menyimpan atau mengubah apa pun.
+  const NOT_FOUND_REASONS = ["Pemilik tidak ada", "Toko sedang tutup"];
+  const MON_BUCKETS = [
+    ["noo", "Deal NOO"], ["cb", "CB"], ["notfound", "Tidak ketemu"], ["fu", "Follow up lainnya"],
+    ["nocb", "Belum mau CB"], ["np", "Tidak potensi"], ["none", "Belum ada hasil"],
+  ];
+  // Setiap kunjungan masuk tepat satu kelompok, jadi jumlah semua kelompok = jumlah kunjungan.
+  function monBucket(o) {
+    const k = statusKey(o), rs = reasonsOf(o);
+    if (k === "Deal NOO") return "noo";
+    if (k === "CB") return "cb";
+    if ((k === "Perlu follow up" && rs.some((x) => NOT_FOUND_REASONS.includes(x))) || rs.some((x) => /tidak ketemu/i.test(x))) return "notfound";
+    if (k === "Perlu follow up") return "fu";
+    if (k === "Belum mau CB") return "nocb";
+    if (k === "Toko tidak potensi") return "np";
+    return "none";
+  }
+  // Tanggal lokal YYYY-MM-DD, supaya kunjungan malam hari tidak pindah ke hari berikutnya.
+  function dayKey(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? "" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  const pctOf2 = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "–");
+  function tally(list) {
+    const t = { total: list.length };
+    MON_BUCKETS.forEach(([k]) => { t[k] = 0; });
+    list.forEach((o) => { t[monBucket(o)]++; });
+    return t;
+  }
+  function monTable(head, rows) {
+    return `<table class="mon-table"><thead><tr>${head.map(([h, cls]) => `<th class="${cls || ""}">${h}</th>`).join("")}</tr></thead>
+      <tbody>${rows.join("") || `<tr><td colspan="${head.length}">Belum ada kunjungan untuk filter ini.</td></tr>`}</tbody></table>`;
+  }
+  const bucketCells = (t) => MON_BUCKETS.map(([k]) => `<td class="num${k === "noo" || k === "cb" ? " good" : ""}">${t[k] ? fmt.format(t[k]) : "–"}</td>`).join("");
+
+  function renderMonitoring() {
+    monitorDirty = false;
+    const confirmedOnly = $("monConfirmed").checked;
+    const done = filtered.filter((o) => isVisited(o) && !(confirmedOnly && visits.get(o.id)?.inferred));
+    const inferred = filtered.filter((o) => isVisited(o) && visits.get(o.id)?.inferred).length;
+    const all = tally(done);
+    const ok = all.noo + all.cb;
+
+    $("monNote").textContent = `Mengikuti filter yang aktif (${fmt.format(filtered.length)} outlet). ` +
+      (inferred ? (confirmedOnly ? `${fmt.format(inferred)} hasil dari catatan tidak dihitung.`
+        : `Termasuk ${fmt.format(inferred)} hasil yang diisi otomatis dari catatan (belum dikonfirmasi petugas).`) : "");
+
+    $("monKpis").innerHTML = [
+      ["Target outlet", fmt.format(filtered.length), ""],
+      ["Sudah didatangi", fmt.format(all.total), `${pctOf2(all.total, filtered.length)} dari target`],
+      ["Berhasil (NOO + CB)", fmt.format(ok), `${pctOf2(ok, all.total)} dari kunjungan`],
+      ...MON_BUCKETS.map(([k, l]) => [l, fmt.format(all[k]), `${pctOf2(all[k], all.total)} dari kunjungan`]),
+    ].map(([l, v, h]) => `<div class="kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`).join("");
+
+    const head = [["Kunjungan", "num"], ...MON_BUCKETS.map(([, l]) => [l, "num"]), ["% berhasil", "num"]];
+
+    // Per petugas. Nama yang sama dengan huruf besar/kecil atau spasi berbeda digabung (hanya di tampilan ini),
+    // ditampilkan dengan ejaan yang paling sering dipakai.
+    const people = new Map();
+    done.forEach((o) => {
+      const v = visits.get(o.id);
+      const name = personName(v?.by);
+      const key = name.trim().replace(/\s+/g, " ").toLowerCase();
+      if (!people.has(key)) people.set(key, { list: [], last: "", spell: new Map() });
+      const p = people.get(key);
+      p.list.push(o);
+      p.spell.set(name.trim(), (p.spell.get(name.trim()) || 0) + 1);
+      if ((v?.visitedAt || "") > p.last) p.last = v.visitedAt;
+    });
+    $("monPeople").innerHTML = monTable([["Petugas"], ...head, ["Kunjungan terakhir"]],
+      [...people.values()].map((p) => [[...p.spell].sort((a, b) => b[1] - a[1])[0][0], tally(p.list), p.last])
+        .sort((a, b) => b[1].total - a[1].total)
+        .map(([name, t, last]) => `<tr><td>${esc(name)}</td><td class="num"><b>${fmt.format(t.total)}</b></td>${bucketCells(t)}
+          <td class="num">${pctOf2(t.noo + t.cb, t.total)}</td><td>${esc(fmtDate(last))}</td></tr>`));
+
+    // Per wilayah
+    const area = new Map();
+    filtered.forEach((o) => {
+      const key = o[MON_AREA] || "Tidak diisi";
+      if (!area.has(key)) area.set(key, { target: 0, list: [] });
+      area.get(key).target++;
+    });
+    done.forEach((o) => area.get(o[MON_AREA] || "Tidak diisi").list.push(o));
+    $("monArea").innerHTML = monTable([[MON_AREA_LABEL], ["Target", "num"], ["% didatangi", "num"], ...head],
+      [...area.entries()].map(([name, a]) => [name, a.target, tally(a.list)])
+        .sort((a, b) => b[2].total - a[2].total || b[1] - a[1])
+        .map(([name, target, t]) => `<tr><td>${esc(name)}</td><td class="num">${fmt.format(target)}</td>
+          <td class="num">${pctOf2(t.total, target)}</td><td class="num"><b>${fmt.format(t.total)}</b></td>${bucketCells(t)}
+          <td class="num">${pctOf2(t.noo + t.cb, t.total)}</td></tr>`));
+
+    // Tren harian: 14 hari sampai tanggal kunjungan terakhir
+    const perDay = new Map();
+    done.forEach((o) => {
+      const d = dayKey(visits.get(o.id)?.visitedAt);
+      if (!d) return;
+      if (!perDay.has(d)) perDay.set(d, { total: 0, ok: 0 });
+      const x = perDay.get(d);
+      x.total++;
+      if (["noo", "cb"].includes(monBucket(o))) x.ok++;
+    });
+    const lastDay = [...perDay.keys()].sort().pop();
+    const days = [];
+    if (lastDay) {
+      const end = new Date(lastDay + "T12:00:00");
+      for (let i = 13; i >= 0; i--) {
+        const d = new Date(end); d.setDate(end.getDate() - i);
+        days.push(dayKey(d.toISOString()));
+      }
+    }
+    const max = Math.max(1, ...days.map((d) => perDay.get(d)?.total || 0));
+    $("monTrend").innerHTML = days.length ? days.map((d) => {
+      const x = perDay.get(d) || { total: 0, ok: 0 };
+      const label = new Date(d + "T12:00:00").toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short" });
+      return `<div class="bar-row trend-row"><span class="name">${label}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${(x.total / max) * 100}%"></div><div class="bar-fill bar-ok" style="width:${(x.ok / max) * 100}%"></div></div>
+        <span class="count">${fmt.format(x.total)}${x.ok ? ` · ${fmt.format(x.ok)} ✓` : ""}</span></div>`;
+    }).join("") + `<p class="mon-legend"><i class="dot" style="background:var(--bar)"></i> kunjungan <i class="dot dot-noo"></i> berhasil (NOO + CB)</p>`
+      : "<p>Belum ada kunjungan untuk filter ini.</p>";
+  }
+  $("monConfirmed").addEventListener("change", renderMonitoring);
+
   // ---------- detail ----------
   function kv(pairs) {
     const rows = pairs.filter(([, v]) => v !== "" && v != null);
@@ -848,6 +1010,7 @@
     activeTab = b.dataset.tab;
     if (activeTab === "map") map.invalidateSize();
     if (activeTab === "summary" && summaryDirty) { renderSummary(); summaryDirty = false; }
+    if (activeTab === "monitor" && monitorDirty) renderMonitoring();
   }));
 
   // ---------- export ----------

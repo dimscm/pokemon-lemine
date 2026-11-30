@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=22534ce2b9">
+<link rel="stylesheet" href="style.css?v=3dd6a5b88f">
 </head>
 <body>
 <header class="topbar">
@@ -84,7 +84,17 @@
       </select>
     </label>
     <label class="field"><span>Kota</span><select id="fKota"></select></label>
-    <label class="field"><span>Kecamatan</span><select id="fKec"></select></label>
+    <div class="field multi" id="fKec">
+      <span id="fKecTitle">Kecamatan <small>(bisa pilih lebih dari satu)</small></span>
+      <button type="button" class="multi-btn" id="fKecBtn" aria-expanded="false" aria-labelledby="fKecTitle fKecLabel"><span id="fKecLabel">Semua</span></button>
+      <div class="multi-panel" id="fKecPanel" hidden>
+        <div class="multi-tools">
+          <input type="search" id="fKecSearch" placeholder="Cari kecamatan" aria-label="Cari kecamatan">
+          <button type="button" class="link" id="fKecClear">Hapus pilihan</button>
+        </div>
+        <div class="multi-list" id="fKecList"></div>
+      </div>
+    </div>
     <label class="field"><span>Kelurahan</span><select id="fKel"></select></label>
     <label class="field"><span>Tipe Toko</span><select id="fType"></select></label>
     <label class="field"><span>Akses Jalan</span><select id="fAccess"></select></label>
@@ -110,6 +120,7 @@
       <button class="tab active" data-tab="map">Peta</button>
       <button class="tab" data-tab="table">Tabel</button>
       <button class="tab" data-tab="summary">Ringkasan</button>
+      <button class="tab" data-tab="monitor">Monitoring</button>
     </nav>
 
     <section class="panel" id="tab-map">
@@ -174,6 +185,19 @@
       </div>
     </section>
 
+    <section class="panel hidden" id="tab-monitor">
+      <div class="mon-head">
+        <p class="mon-note" id="monNote"></p>
+        <label class="check mon-toggle"><input type="checkbox" id="monConfirmed"> Hanya hasil yang sudah dikonfirmasi petugas</label>
+      </div>
+      <div class="kpis mon-kpis" id="monKpis"></div>
+      <div class="mon-grid">
+        <div class="card"><h3>Per petugas</h3><div class="mon-wrap" id="monPeople"></div></div>
+        <div class="card"><h3>Per kecamatan</h3><div class="mon-wrap" id="monArea"></div></div>
+        <div class="card"><h3>Kunjungan per hari</h3><div id="monTrend"></div></div>
+      </div>
+    </section>
+
     <section class="panel hidden" id="tab-summary">
       <div class="charts" id="charts"></div>
     </section>
@@ -193,6 +217,6 @@
 <script src="config.js?v=5202c1eca6"></script>
 <script src="data/hasil-dari-catatan.js?v=55c3298d23"></script>
 <script src="data/outlets.js?v=e7805a1ad4"></script>
-<script src="app.js?v=0ea45dfe34"></script>
+<script src="app.js?v=d36795f898"></script>
 </body>
 </html>
