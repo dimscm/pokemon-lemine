@@ -98,6 +98,14 @@
   function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* abaikan */ } }
 
+  // Hash catatan (djb2 atas unit UTF-16), sama dengan yang dipakai saat membaca catatan lama.
+  function noteHash(t) {
+    let h = 5381;
+    const str = String(t || "").trim();
+    for (let i = 0; i < str.length; i++) h = (Math.imul(h, 33) + str.charCodeAt(i)) >>> 0;
+    return h.toString(16);
+  }
+
   async function apiLoad() {
     const res = await fetch(API + "?key=" + encodeURIComponent(lsGet(API_KEY_LS)));
     const j = await res.json();
@@ -122,7 +130,8 @@
       // Kunjungan lama (sebelum ada pilihan hasil): pakai hasil yang diperkirakan dari catatannya,
       // selama hasilnya masih kosong dan catatannya belum diubah sejak diperkirakan.
       const guess = inf.items[v.id];
-      if (!rec.result && guess && (!rec.updatedAt || rec.updatedAt <= inf.asOf)) {
+      const fresh = guess && (guess.h ? guess.h === noteHash(rec.note) : !rec.updatedAt || rec.updatedAt <= inf.asOf);
+      if (!rec.result && fresh) {
         Object.assign(rec, { result: guess.result, reasons: guess.reasons, inferred: true });
       }
       visits.set(v.id, rec);
