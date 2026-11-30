@@ -343,3 +343,7 @@ dl.kv dd { margin: 0; word-break: break-word; }
   .bar-row { grid-template-columns: 100px 1fr 40px; }
   .charts { grid-template-columns: 1fr; }
 }
+
+@media (max-width: 860px) {
+  .bar-row.trend-row { grid-template-columns: 84px 1fr 72px; }
+}
