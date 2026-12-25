@@ -136,6 +136,11 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;padding:0;accent-color:
 @keyframes pin{from{transform:translateY(-120px) rotate(-45deg);opacity:0}}
 .sat small{position:absolute;right:6px;bottom:4px;color:#fff;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000}
 
+.view-t{display:flex;gap:4px;padding:6px 46px 6px 8px}
+.view-t button{min-height:34px;padding:0 13px;border-radius:17px;font-weight:800;font-size:14px;color:var(--soft)}.view-t [aria-pressed=true]{background:var(--ink);color:var(--ground)}
+.view-b{position:relative}.view iframe{position:absolute;inset:0;width:100%;height:100%;border:0;z-index:1;opacity:0;pointer-events:none;transition:opacity .5s}
+.view.sv iframe.ok{opacity:1;pointer-events:auto}.view .sat{height:230px}.detail-section .view-t{padding-left:0}.detail-section .view-b{border-radius:18px;overflow:hidden;margin-bottom:8px}.detail-section .view .sat{height:300px;margin:0;border-radius:0}
+.store-pop:has(.view) .leaflet-popup-close-button{color:var(--ink)!important;text-shadow:none!important}
 .nearby-head,.sec-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
 .nearby h3{font-size:24px}.nearby-actions{display:flex;flex-wrap:wrap;gap:8px}
 .coord{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;max-width:460px;margin-top:10px}

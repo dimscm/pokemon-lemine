@@ -10,7 +10,9 @@ Satu web statis untuk tiga program. Programnya dipilih di atas halaman atau lewa
 - **Ringkasan**: distribusi data sesuai filter
 - Isian tanpa sinyal disimpan di HP dan dikirim otomatis saat tersambung lagi
 
-Toko tanpa foto survei menampilkan foto satelit (Esri World Imagery) di titik petanya, tanpa kunci API.
+Toko tanpa foto survei menampilkan Street View (halaman sematan Google Maps `output=svembed`, tanpa kunci API)
+di titik petanya, dengan foto satelit Esri sebagai pilihan kedua. Sematan ini tidak didokumentasikan resmi oleh
+Google; bila suatu saat berhenti berfungsi, tombol Satelit tetap bisa dipakai.
 
 ## Isi folder
 

@@ -464,12 +464,17 @@
     <path class="s-roof" d="M84 30l-6 34M118 30l-2 34M162 30l2 34M196 30l6 34" stroke="#fff" stroke-width="9" opacity=".55"/><path class="s-door" d="M74 82h46v56H74z"/><path class="s-win" d="M136 82h70v34h-70z"/><path class="s-ground" d="M20 138h240"/></svg>`;
   // Toko tanpa foto survei: foto satelit bangunan di titik petanya. Ubin gambar biasa, tanpa kunci API.
   const SAT_Z = 19;
+  const svUrl = (o) => esc(`https://maps.google.com/maps?layer=c&cbll=${o.latitude},${o.longitude}&cbp=11,0,0,0,0&hl=id&output=svembed`);
   function satHtml(o) {
     if (!o.latitude || !o.longitude) return "";
     const n = 2 ** SAT_Z, r = (o.latitude * Math.PI) / 180, x = ((o.longitude + 180) / 360) * n, y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n;
     const tx = Math.floor(x), ty = Math.floor(y), tiles = [];
     for (let j = -1; j <= 1; j++) for (let i = -2; i <= 2; i++) tiles.push(`<img alt="" src="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${SAT_Z}/${ty + j}/${tx + i}" style="left:${(tx + i - x) * 256}px;top:${(ty + j - y) * 256}px">`);
-    return `<div class="sat" role="img" aria-label="Foto satelit di titik toko"><div class="sat-in">${tiles.join("")}</div><i style="--c:${statusOf(o).color}"></i><span>Foto satelit titik toko</span><small>© Esri, Maxar</small></div>`;
+    // Street View lewat halaman sematan Google Maps, tanpa kunci API. Satelit tampil lebih dulu di belakangnya
+    // dan menjadi pilihan kedua untuk titik yang tidak punya Street View.
+    const online = navigator.onLine !== false;
+    return `<div class="view${online ? " sv" : ""}"><div class="view-t" role="group" aria-label="Jenis gambar"><button type="button" data-view="sv" aria-pressed="${online}">Street View</button><button type="button" data-view="sat" aria-pressed="${!online}">Satelit</button></div>
+      <div class="view-b">${online ? `<iframe title="Street View di titik toko" loading="lazy" allowfullscreen src="${svUrl(o)}"></iframe>` : `<iframe title="Street View di titik toko" data-src="${svUrl(o)}"></iframe>`}<div class="sat" role="img" aria-label="Foto satelit di titik toko"><div class="sat-in">${tiles.join("")}</div><i style="--c:${statusOf(o).color}"></i><span>Foto satelit titik toko</span><small>© Esri, Maxar</small></div></div></div>`;
   }
   function photoHtml(o) {
     const ph = photosOf(o), st = statusOf(o);
@@ -488,12 +493,13 @@
   }
   // Foto baru ditampilkan setelah selesai dimuat, dengan animasi membuka dari titik toko.
   function watchPhotos(root) {
+    root.querySelectorAll(".view iframe").forEach((f) => f.addEventListener("load", () => { if (f.src) f.classList.add("ok"); }));
     root.querySelectorAll(".sat").forEach((box) => {
       let bad = 0;
       const imgs = [...box.querySelectorAll("img")];
       imgs.forEach((img) => {
         if (img.complete && img.naturalWidth) img.classList.add("ok"); else img.addEventListener("load", () => img.classList.add("ok"), { once: true });
-        img.addEventListener("error", () => { if (++bad === imgs.length) { box.className = "ph ph-none"; box.innerHTML = SHOP("#64748b") + "<span>Foto satelit tidak bisa dimuat</span>"; } }, { once: true });
+        img.addEventListener("error", () => { if (++bad === imgs.length) { box.className = "sat ph-none"; box.innerHTML = SHOP("#64748b") + "<span>Foto satelit tidak bisa dimuat</span>"; } }, { once: true });
       });
     });
     root.querySelectorAll(".ph img, .photos img").forEach((img) => {
@@ -520,6 +526,14 @@
   }
   map.on("popupopen", (e) => watchPhotos(e.popup.getElement()));
   document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-view]");
+    if (t) {
+      const v = t.closest(".view"), f = v.querySelector("iframe"), sv = t.dataset.view === "sv";
+      if (sv && f.dataset.src) { f.src = f.dataset.src; delete f.dataset.src; }
+      v.classList.toggle("sv", sv);
+      v.querySelectorAll("[data-view]").forEach((x) => x.setAttribute("aria-pressed", x === t));
+      return;
+    }
     const b = e.target.closest("[data-open], [data-visit], [data-show]");
     if (!b) return;
     if (b.dataset.show) { closeModal(); setTab("map"); $("map").scrollIntoView({ block: "center" }); showStore(all[b.dataset.show]); }
@@ -779,7 +793,7 @@
         <p>${pill(o)}${o._dist != null ? ` <b>${fmtDist(o._dist)}</b> dari lokasimu` : ""}</p>
         <div class="links"><button class="btn btn-ghost" type="button" data-show="${o._i}">Lihat di peta</button><a class="btn btn-ghost" href="${routeUrl(o)}" target="_blank" rel="noopener">Rute</a>
         <a class="btn btn-ghost" href="https://www.google.com/maps?q=${o.latitude},${o.longitude}" target="_blank" rel="noopener">Google Maps</a>${phoneLinks(o)}</div></div>
-      ${section("Foto", ph.length ? `<div class="photos">${ph.map(([l, u]) => `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(u)}" alt="${esc(l)}"></a><figcaption>${esc(l)}</figcaption></figure>`).join("")}</div>` : `${satHtml(o)}<p class="empty">Belum ada foto survei untuk toko ini, jadi yang tampil foto satelit di titik petanya. ${esc(P.noPhoto?.(o) || "")}</p>`)}
+      ${section("Foto", ph.length ? `<div class="photos">${ph.map(([l, u]) => `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(u)}" alt="${esc(l)}"></a><figcaption>${esc(l)}</figcaption></figure>`).join("")}</div>` : `${satHtml(o)}<p class="empty">Belum ada foto survei untuk toko ini, jadi yang tampil gambar di titik petanya. ${esc(P.noPhoto?.(o) || "")}</p>`)}
       <section class="visit-box" id="visitBox"></section>
       <div id="visitLog"></div>
       ${P.detail(o, H).map(([t, l]) => section(t, kv(l))).join("")}
