@@ -1,4 +1,4 @@
-"""Konversi Data_Outlet_tidak_jual_LM.xlsx -> data/outlets.js untuk web.
+"""Konversi Data_Outlet_tidak_jual_LM.xlsx -> data/lm/outlets.js untuk web.
 
 Sheet1 adalah data utama (kolom lengkap, punya id). Sheet2 berisi sebagian kolom
 saja; outlet di Sheet2 yang belum ada di Sheet1 (mis. Kota Bekasi) ikut
@@ -61,9 +61,9 @@ if "Sheet2" in wb.sheetnames:
         extra += 1
 
 payload = {"cols": cols, "rows": out}
-with open("data/outlets.js", "w", encoding="utf-8") as f:
+with open("data/lm/outlets.js", "w", encoding="utf-8") as f:
     f.write("window.OUTLET_DATA=")
     json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
     f.write(";\n")
-print(f"{len(out)} outlet ditulis ke data/outlets.js ({len(main)} dari Sheet1, {extra} tambahan dari Sheet2)")
+print(f"{len(out)} outlet ditulis ke data/lm/outlets.js ({len(main)} dari Sheet1, {extra} tambahan dari Sheet2)")
 stamp()

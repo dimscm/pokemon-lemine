@@ -3,28 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Outlet Tidak Jual LM</title>
+<title>Kunjungan Outlet</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@400;600;700;800&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=3dd6a5b88f">
+<link rel="stylesheet" href="style.css?v=632b791548">
+<script>
+/* Program dipilih lewat alamat: #ahs, #lm, #beruang. Tanpa tanda, dibuka program yang terakhir dipakai. */
+(function () {
+  var k = location.hash.slice(1).toLowerCase(), ok = ["ahs", "lm", "beruang"];
+  if (ok.indexOf(k) < 0) { try { k = localStorage.getItem("kunjungan-program"); } catch (e) {} }
+  if (ok.indexOf(k) < 0) k = "lm";
+  document.documentElement.dataset.web = window.PROGRAM = k;
+})();
+</script>
 </head>
 <body>
-<header class="topbar">
-  <div>
-    <h1>Outlet Tidak Jual LM</h1>
-    <p class="sub" id="subtitle">Memuat data…</p>
-    <p class="sub sync" id="syncNote"></p>
-    <form class="key-form" id="keyForm" hidden>
-      <input type="password" id="teamKey" placeholder="Kode tim" autocomplete="off" aria-label="Kode tim">
-      <button class="btn" type="submit">Masuk</button>
-    </form>
+<header class="hero">
+  <div class="hero-in">
+    <nav class="prog" aria-label="Pilih program" id="prog"></nav>
+    <div class="hero-text">
+      <h1 id="title">Memuat…</h1>
+      <div class="hero-sum"><span class="hero-big" id="heroBig">0</span><span id="heroOf"></span></div>
+      <p class="sync" id="syncNote" role="status"></p>
+      <form class="key-form" id="keyForm" hidden>
+        <input type="password" id="teamKey" placeholder="Kode tim" autocomplete="off" aria-label="Kode tim">
+        <button class="btn" type="submit">Masuk</button>
+      </form>
+    </div>
+    <svg class="vessel" viewBox="0 0 120 180" aria-hidden="true" id="vessel"></svg>
   </div>
-  <div class="top-actions">
-    <button id="btnExport" class="btn"><span class="hide-sm">Unduh </span>Excel</button>
-    <button id="btnFilters" class="btn btn-ghost only-mobile">Filter <span class="badge" id="filterCount" hidden></span></button>
+  <div class="edge" aria-hidden="true">
+    <svg class="b" viewBox="0 0 1200 46" preserveAspectRatio="none"><path d="M0 24Q75 0 150 24T300 24T450 24T600 24T750 24T900 24T1050 24T1200 24V46H0Z"/></svg>
+    <svg viewBox="0 0 1200 46" preserveAspectRatio="none"><path d="M0 26Q50 8 100 26T200 26T300 26T400 26T500 26T600 26T700 26T800 26T900 26T1000 26T1100 26T1200 26V46H0Z"/></svg>
   </div>
 </header>
+
+<div class="bar">
+  <nav class="tabs" role="tablist" id="tabs">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="map">Peta</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="table">Daftar</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="history">Riwayat</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="monitor">Monitoring</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="summary">Ringkasan</button>
+    <i class="tab-ind" id="tabInd"></i>
+  </nav>
+  <button id="btnFilters" class="btn btn-ghost only-mobile" type="button">Filter <span class="badge" id="filterCount" hidden></span></button>
+</div>
 
 <div class="layout">
   <aside class="filters" id="filters">
@@ -35,54 +62,18 @@
         <button id="btnFiltersClose" class="icon-btn only-mobile" type="button" aria-label="Tutup filter">×</button>
       </div>
     </div>
-    <label class="field">
-      <span>Cari nama / pemilik / alamat</span>
-      <input type="search" id="fSearch" placeholder="mis. warung, Pondok Bambu">
-    </label>
-    <label class="field"><span>Status kunjungan</span>
-      <select id="fVisit">
-        <option value="">Semua</option>
-        <option value="belum">Belum didatangi</option>
-        <option value="sudah">Sudah didatangi (semua hasil)</option>
-        <option value="Deal NOO">Deal NOO</option>
-        <option value="CB">CB</option>
-        <option value="Belum mau CB">Belum mau CB</option>
-        <option value="Perlu follow up">Perlu follow up</option>
-        <option value="Toko tidak potensi">Toko tidak potensi</option>
-        <option value="visited">Didatangi, belum ada hasil</option>
-      </select>
-    </label>
-    <label class="field"><span>Alasan</span>
-      <select id="fReason">
-        <option value="">Semua</option>
-        <optgroup label="Belum mau CB">
-          <option value="Akses kendaraan susah">Akses kendaraan susah</option>
-          <option value="Jalan buntu">Jalan buntu</option>
-          <option value="Harga tidak masuk / beli di agen">Harga tidak masuk / beli di agen</option>
-        </optgroup>
-        <optgroup label="Perlu follow up">
-          <option value="Pemilik tidak ada">Pemilik tidak ada</option>
-          <option value="Toko sedang tutup">Toko sedang tutup</option>
-        </optgroup>
-        <optgroup label="Toko tidak potensi">
-          <option value="Toko terlalu kecil">Toko terlalu kecil</option>
-          <option value="Penjualan AMDK sangat sedikit">Penjualan AMDK sangat sedikit</option>
-          <option value="Tidak menjual AMDK">Tidak menjual AMDK</option>
-          <option value="Lokasi sepi pembeli">Lokasi sepi pembeli</option>
-          <option value="Toko akan tutup / pindah">Toko akan tutup / pindah</option>
-        </optgroup>
-        <option value="Lainnya">Lainnya (isian sendiri)</option>
-      </select>
-    </label>
-    <label class="field"><span>Jarak dari lokasimu</span>
-      <select id="fRadius" disabled>
-        <option value="">Semua jarak</option>
-        <option value="500">≤ 500 m</option>
-        <option value="1000">≤ 1 km</option>
-        <option value="2000">≤ 2 km</option>
-        <option value="5000">≤ 5 km</option>
-      </select>
-    </label>
+    <label class="field"><span>Cari toko (semua kata, urutan bebas)</span><input type="search" id="fSearch"></label>
+    <label class="field"><span>Status kunjungan</span><select id="fVisit"></select></label>
+    <label class="field"><span>Alasan</span><select id="fReason"></select></label>
+    <div class="field"><span>Jarak dari lokasimu</span>
+      <div class="radius">
+        <select id="fRadius" aria-label="Jarak dari lokasimu" disabled>
+          <option value="">Semua jarak</option><option value="0.5">≤ 500 m</option><option value="1">≤ 1 km</option><option value="2">≤ 2 km</option>
+          <option value="3">≤ 3 km</option><option value="5">≤ 5 km</option><option value="10">≤ 10 km</option><option value="x">Isi sendiri…</option>
+        </select>
+        <label id="fKmBox" hidden><input id="fKm" inputmode="decimal" placeholder="1,5" aria-label="Radius dalam km"> km</label>
+      </div>
+    </div>
     <label class="field"><span>Kota</span><select id="fKota"></select></label>
     <div class="field multi" id="fKec">
       <span id="fKecTitle">Kecamatan <small>(bisa pilih lebih dari satu)</small></span>
@@ -96,53 +87,28 @@
       </div>
     </div>
     <label class="field"><span>Kelurahan</span><select id="fKel"></select></label>
-    <label class="field"><span>Tipe Toko</span><select id="fType"></select></label>
-    <label class="field"><span>Akses Jalan</span><select id="fAccess"></select></label>
-    <label class="field"><span>Komunitas Retail</span><select id="fComm"></select></label>
-    <label class="field"><span>Top Seller AMDK</span><select id="fTop"></select></label>
-    <fieldset class="field">
-      <legend>Brand AMDK yang ada</legend>
-      <div id="fBrands" class="chips"></div>
-    </fieldset>
-    <fieldset class="field">
-      <legend>Fasilitas pendingin</legend>
-      <div id="fCool" class="chips"></div>
-    </fieldset>
-    <div class="filters-foot only-mobile">
-      <button id="btnApply" class="btn" type="button">Lihat outlet</button>
-    </div>
+    <div id="fProg"></div>
+    <div class="filters-foot only-mobile"><button id="btnApply" class="btn" type="button">Lihat outlet</button></div>
   </aside>
 
   <main class="content">
-    <section class="kpis" id="kpis"></section>
-
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="map">Peta</button>
-      <button class="tab" data-tab="table">Tabel</button>
-      <button class="tab" data-tab="summary">Ringkasan</button>
-      <button class="tab" data-tab="monitor">Monitoring</button>
-    </nav>
-
     <section class="panel" id="tab-map">
+      <div class="keys" id="keys"></div>
       <div id="map"></div>
-      <div class="legend">
-        <span><i class="dot dot-todo"></i>Belum didatangi</span>
-        <span><i class="dot dot-visited"></i>Didatangi, belum ada hasil</span>
-        <span><i class="dot dot-noo"></i>Deal NOO / CB</span>
-        <span><i class="dot dot-nocb"></i>Belum mau CB</span>
-        <span><i class="dot dot-fu"></i>Perlu follow up</span>
-        <span><i class="dot dot-np"></i>Toko tidak potensi</span>
-        <span><i class="dot dot-me"></i>Lokasi kamu</span>
-        <span class="muted">Angka di lingkaran = jumlah outlet di area itu</span>
-      </div>
+      <p class="map-note">Angka di lingkaran adalah jumlah toko di area itu. Ketuk satu titik untuk melihat tokonya.</p>
       <section class="nearby card" id="nearby">
         <div class="nearby-head">
           <h3>Outlet terdekat</h3>
           <div class="nearby-actions">
             <button class="btn" id="btnLocate" type="button">Lokasi saya</button>
             <button class="btn btn-ghost" id="btnPick" type="button">Pilih di peta</button>
+            <button class="btn btn-ghost" id="btnCoord" type="button" aria-expanded="false">Isi koordinat</button>
           </div>
         </div>
+        <form class="coord" id="coordForm" hidden>
+          <input id="cLat" inputmode="text" placeholder="-6.2146" aria-label="Latitude"><input id="cLng" inputmode="text" placeholder="106.8451" aria-label="Longitude">
+          <button class="btn" type="submit">Pakai</button>
+        </form>
         <p class="loc-note" id="locNote">Aktifkan lokasi untuk melihat outlet terdekat dari posisimu. Daftar mengikuti filter yang aktif.</p>
         <ol class="nearby-list" id="nearbyList"></ol>
         <button class="link" id="nearbyMore" type="button" hidden>Tampilkan 10 lagi</button>
@@ -150,73 +116,82 @@
     </section>
 
     <section class="panel hidden" id="tab-table">
-      <label class="m-sort only-mobile"><span>Urutkan</span>
-        <select id="mSort">
-          <option value="created_at|desc">Survei terbaru</option>
-          <option value="Store Name|asc">Nama toko (A–Z)</option>
-          <option value="_dist|asc">Jarak terdekat</option>
-          <option value="_visit|asc">Belum didatangi dulu</option>
-          <option value="_visit|desc">Deal NOO dulu</option>
-          <option value="Kecamatan|asc">Kecamatan (A–Z)</option>
-          <option value="Daily Revenue Average|desc">Omzet tertinggi</option>
-        </select>
-      </label>
-      <div class="table-wrap">
-        <table id="tbl">
-          <thead><tr>
-            <th data-sort="_visit">Status</th>
-            <th data-sort="Store Name">Nama Toko</th>
-            <th data-sort="Store Owner">Pemilik</th>
-            <th data-sort="Store Type">Tipe</th>
-            <th data-sort="Kecamatan">Kecamatan</th>
-            <th data-sort="Kelurahan">Kelurahan</th>
-            <th data-sort="Top Seller AMDK">Top Seller</th>
-            <th data-sort="Daily Revenue Average" class="num">Omzet/Hari</th>
-            <th>Catatan</th>
-            <th data-sort="_dist" class="num dist-col" hidden>Jarak</th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
+      <div class="tools">
+        <button class="btn" id="btnAdd" type="button">Tambah outlet</button>
+        <button class="btn btn-ghost" id="btnImport" type="button">Impor Excel/CSV</button>
+        <button class="btn btn-ghost" id="btnExport" type="button">Unduh Excel</button>
+        <button class="btn btn-ghost" id="btnCsv" type="button">Unduh CSV</button>
+        <button class="btn btn-ghost" id="btnHidden" type="button" hidden></button>
+        <input type="file" id="importFile" accept=".xlsx,.xls,.csv,.txt" hidden>
       </div>
+      <div class="notice" id="localNote" hidden></div>
+      <label class="m-sort only-mobile"><span>Urutkan</span><select id="mSort"></select></label>
+      <div class="table-wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
       <div class="pager">
-        <button class="btn btn-ghost" id="prev">‹ Sebelumnya</button>
-        <span id="pageInfo"></span>
-        <button class="btn btn-ghost" id="next">Berikutnya ›</button>
+        <button class="btn btn-ghost" id="prev" type="button">‹ Sebelumnya</button><span id="pageInfo"></span>
+        <button class="btn btn-ghost" id="next" type="button">Berikutnya ›</button>
       </div>
     </section>
 
+    <section class="panel hidden" id="tab-history">
+      <input type="search" id="hSearch" class="wide-search" placeholder="Cari toko, petugas, atau catatan" aria-label="Cari riwayat">
+      <p class="mon-note" id="hNote"></p>
+      <div class="log" id="hList"></div>
+      <button class="btn btn-ghost" id="hMore" type="button" hidden>Tampilkan 50 lagi</button>
+    </section>
+
     <section class="panel hidden" id="tab-monitor">
+      <div class="crumbs" id="monCrumb"></div>
       <div class="mon-head">
         <p class="mon-note" id="monNote"></p>
         <label class="check mon-toggle"><input type="checkbox" id="monConfirmed"> Hanya hasil yang sudah dikonfirmasi petugas</label>
       </div>
-      <div class="kpis mon-kpis" id="monKpis"></div>
-      <div class="mon-grid">
-        <div class="card"><h3>Per petugas</h3><div class="mon-wrap" id="monPeople"></div></div>
-        <div class="card"><h3>Per kecamatan</h3><div class="mon-wrap" id="monArea"></div></div>
-        <div class="card"><h3>Kunjungan per hari</h3><div id="monTrend"></div></div>
+      <div class="mon-grid" id="monBody">
+        <section class="wide"><h2 id="monTitle"></h2><div class="stack" id="monStack"></div><div class="lg" id="monKpis"></div><div class="log" id="monList"></div></section>
+        <section><h2>Jatuh tempo follow up</h2><div class="log" id="monFollow"></div></section>
+        <section><h2 id="monTodayTitle">Kunjungan hari ini</h2><div class="log" id="monToday"></div></section>
+        <section class="wide"><div class="sec-head"><h2 id="monProgTitle"></h2>
+          <select id="monSort" aria-label="Urutkan wilayah"><option value="belum">Belum didatangi terbanyak</option><option value="pct">Persentase terendah</option><option value="nama">Nama A–Z</option></select></div>
+          <div class="mon-wrap" id="monProg"></div></section>
+        <section class="wide"><h2>Kunjungan per hari</h2><div class="cols" id="monTrend"></div><p class="mon-note">Bagian hijau: berhasil Deal NOO atau CB.</p></section>
+        <section class="wide"><h2>Per petugas</h2><div class="mon-wrap" id="monPeople"></div></section>
+        <section class="wide"><h2 id="monAreaTitle"></h2><div class="mon-wrap" id="monArea"></div></section>
       </div>
     </section>
 
     <section class="panel hidden" id="tab-summary">
+      <div class="kpis" id="kpis"></div>
       <div class="charts" id="charts"></div>
     </section>
   </main>
 </div>
 
-<div class="modal hidden" id="modal" role="dialog" aria-modal="true">
+<div class="modal hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div class="modal-box">
     <div class="modal-bar"><button class="modal-close" id="modalClose" type="button" aria-label="Tutup">×</button></div>
     <div id="modalBody"></div>
+    <div class="stamp" id="stamp" hidden><b></b></div>
   </div>
 </div>
+<div class="toast" id="toast" role="status"></div>
+<div class="update" id="update" hidden><span>Ada versi baru web ini.</span><button class="btn" id="btnUpdate" type="button">Muat ulang</button></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="config.js?v=5202c1eca6"></script>
-<script src="data/hasil-dari-catatan.js?v=34ca981c4a"></script>
-<script src="data/outlets.js?v=e7805a1ad4"></script>
-<script src="app.js?v=098a719cc5"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" async></script>
+<script src="config.js?v=fcf7c13401"></script>
+<script src="programs.js?v=6fcae5cda1"></script>
+<script>
+window.VERSI = {"app.js": "d09249a7e1", "data/ahs/outlets.js": "9e6073373b", "data/beruang/hasil-dari-catatan.js": "3d0f97ecc6", "data/beruang/outlets.js": "328d6d5223", "data/lm/hasil-dari-catatan.js": "34ca981c4a", "data/lm/outlets.js": "e7805a1ad4", "build": "8875d9f0c7"};
+/* Hanya data program yang dibuka yang dimuat. */
+(function () {
+  PROGRAMS[PROGRAM].data.concat("app.js").forEach(function (f) {
+    var s = document.createElement("script");
+    s.src = f + (VERSI[f] ? "?v=" + VERSI[f] : ""); s.async = false;
+    s.onerror = function () { document.getElementById("syncNote").textContent = "Halaman gagal dimuat. Periksa koneksi lalu muat ulang."; };
+    document.body.appendChild(s);
+  });
+})();
+</script>
 </body>
 </html>

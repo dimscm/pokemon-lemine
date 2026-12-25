@@ -1,34 +1,11 @@
 (function () {
-  const RAW = window.OUTLET_DATA;
-  const outlets = RAW.rows.map((r, idx) => {
-    const o = { _i: idx };
-    RAW.cols.forEach((c, i) => { o[c] = r[i]; });
-    o._brands = splitList(o["Brand Presence AMDK"]);
-    o._rev = toNum(o["Daily Revenue Average"]);
-    o._search = [o["Store Name"], o.name, o["Store Owner"], o.Address, o.Kelurahan, o.Kecamatan]
-      .join(" ").toLowerCase();
-    return o;
-  });
-
-  const BRANDS = ["Aqua", "Aquviva", "Cleo", "Crystaline", "Nestle Pure Life", "Lainnya"];
-  const COOLERS = ["Refrigerator", "Chiller", "Coolbox", "Showcase"];
-  const BRAND_COLS = ["AQUA", "AQUVIVA", "CLEO", "CRYSTALINE", "NESTLE PURELIFE"];
-  const PHOTO_COLS = ["Storefront Display Photo", "Store-in Display Photo", "Refrigerator Display",
-    "Chiller Display", "Coolbox Display", "Showcase Display", "Standing Cabinet / Shelves Display"];
-  const PAGE = 50;
-  const LS_KEY = "outlet-lm-visits";
-  // Hasil kunjungan yang bisa dipilih petugas, dan alasan bila outlet belum mau CB.
+  const KEY = window.PROGRAM, P = window.PROGRAMS[KEY], API = (window.APIS || {})[KEY] || "";
+  const $ = (id) => document.getElementById(id);
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const fmt = new Intl.NumberFormat("id-ID");
+  const OTHER = "Lainnya", PAGE = 50;
   const RESULTS = ["Deal NOO", "CB", "Belum mau CB", "Perlu follow up", "Toko tidak potensi"];
-  // Hasil yang wajib disertai alasan, beserta pilihan alasannya (selalu ditambah "Lainnya").
-  const REASONS = {
-    "Belum mau CB": ["Akses kendaraan susah", "Jalan buntu", "Harga tidak masuk / beli di agen"],
-    "Perlu follow up": ["Pemilik tidak ada", "Toko sedang tutup"],
-    "Toko tidak potensi": ["Toko terlalu kecil", "Penjualan AMDK sangat sedikit", "Tidak menjual AMDK",
-      "Lokasi sepi pembeli", "Toko akan tutup / pindah"],
-  };
-  const OTHER = "Lainnya";
-  // "Belum mau CB" -> "belum mau CB" (singkatan tetap huruf besar).
-  const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
   const STATUS = {
     todo: { label: "Belum didatangi", short: "Belum", cls: "todo", color: "#ea580c", rank: 0 },
     visited: { label: "Didatangi, belum ada hasil", short: "Didatangi", cls: "visited", color: "#64748b", rank: 1 },
@@ -39,1032 +16,1060 @@
     "Deal NOO": { label: "Deal NOO", short: "Deal NOO", cls: "noo", color: "#16a34a", rank: 6 },
   };
 
-  const state = { brands: new Set(), coolers: new Set(), sort: "created_at", asc: false, page: 0 };
-  let filtered = outlets;
-
-  const $ = (id) => document.getElementById(id);
-  const fmt = new Intl.NumberFormat("id-ID");
-  const rupiah = (n) => "Rp " + fmt.format(Math.round(n));
-
-  function splitList(s) { return (s || "").split(",").map((x) => x.trim()).filter(Boolean); }
-  function toNum(s) { const n = parseFloat(String(s).replace(/[^\d.]/g, "")); return isFinite(n) ? n : 0; }
-  function esc(s) {
-    return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  }
-  function uniq(list, key) {
-    return [...new Set(list.map((o) => o[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "id"));
-  }
-  function countBy(list, fn) {
+  // ---------- pembantu ----------
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "–");
+  const H = { fmt, pct, rupiah: (n) => "Rp " + fmt.format(Math.round(n)) };
+  const byId = (a, b) => String(a).localeCompare(String(b), "id");
+  const uniq = (l, k) => [...new Set(l.map((o) => o[k]).filter(Boolean))].sort(byId);
+  function countBy(l, fn) {
     const m = new Map();
-    list.forEach((o) => [].concat(fn(o)).forEach((k) => { if (k) m.set(k, (m.get(k) || 0) + 1); }));
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    l.forEach((o) => [].concat(fn(o)).forEach((k) => { if (k) m.set(k, (m.get(k) || 0) + 1); }));
+    return [...m].sort((a, b) => b[1] - a[1]);
   }
-  function fillSelect(el, values, keep) {
-    const cur = keep ? el.value : "";
-    el.innerHTML = '<option value="">Semua</option>' +
-      values.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
-    el.value = values.includes(cur) ? cur : "";
+  const fmtDate = (iso) => { const d = new Date(iso); return !iso || isNaN(d) ? "" : d.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }); };
+  const fmtDay = (day) => { const d = new Date(String(day).slice(0, 10) + "T12:00:00"); return isNaN(d) ? "" : d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }); };
+  // Tanggal lokal YYYY-MM-DD, supaya kunjungan malam hari tidak pindah ke hari berikutnya.
+  function dayKey(x) {
+    const d = new Date(x);
+    return isNaN(d) ? "" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
-  function fmtDate(iso) {
-    if (!iso) return "";
-    const d = new Date(iso);
-    return isNaN(d) ? "" : d.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+  const localInput = (x) => { const d = new Date(x); return `${dayKey(d)}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+  function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  const lsJson = (k, d) => { try { return JSON.parse(lsGet(k)) || d; } catch (e) { return d; } };
+  function noteHash(t) {
+    let h = 5381;
+    const s = String(t || "").trim();
+    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) + s.charCodeAt(i)) >>> 0;
+    return h.toString(16);
+  }
+  let toastT;
+  function toast(text) {
+    $("toast").textContent = text; $("toast").classList.add("on");
+    clearTimeout(toastT); toastT = setTimeout(() => $("toast").classList.remove("on"), 4000);
   }
 
-  // ---------- visit store ----------
-  // Di claude.ai tanda kunjungan disimpan bersama lewat `db`; di tempat lain lewat Google Sheet
-  // tim (window.VISITS_API, lihat apps-script/Code.gs), atau di browser ini saja bila belum diatur.
-  const API = window.VISITS_API || "";
-  const API_KEY_LS = "outlet-lm-team-key";
-  const NAME_LS = "outlet-lm-name";
-  const visits = new Map();
-  const store = {
-    mode: window.claude?.use ? "pending" : API ? "api" : "local",
-    db: null, user: null, uid: null, canWrite: true, needKey: false, loadedAt: null,
-  };
-  function statusKey(o) {
-    const v = visits.get(o.id);
-    if (v?.result && STATUS[v.result]) return v.result;
-    return v?.visited ? "visited" : "todo";
+  // ---------- outlet ----------
+  // `all` berisi semua outlet (urutannya tetap, dipakai sebagai nomor); `outlets` hanya yang tampil.
+  const all = [], byKey = new Map();
+  let outlets = [], filtered = [];
+  function prepare(o) {
+    o.latitude = +o.latitude || 0; o.longitude = +o.longitude || 0;
+    P.prepare?.(o);
+    o._search = P.search.map((k) => o[k]).join(" ").toLowerCase();
+    if (me.lat != null) o._dist = distOf(o);
   }
+  function addOutlet(o) { o._i = all.length; all.push(o); byKey.set(o.id, o); prepare(o); return o; }
+  const nameOf = (o) => o[P.nameCol] || "Tanpa nama";
+  function reindex() {
+    outlets = all.filter((o) => !o._hidden);
+    // Kecamatan bernama sama di kota berbeda (mis. Cipayung) dibedakan dengan nama kotanya.
+    const cities = new Map();
+    outlets.forEach((o) => { if (o.Kecamatan) (cities.get(o.Kecamatan) || cities.set(o.Kecamatan, new Set()).get(o.Kecamatan)).add(o.Kota || ""); });
+    outlets.forEach((o) => { o._kec = cities.get(o.Kecamatan)?.size > 1 && o.Kota ? `${o.Kecamatan} (${o.Kota.replace(/^(Kota|Kabupaten|Kab\.?) /i, "")})` : o.Kecamatan || ""; });
+  }
+  const me = { lat: null, lng: null, watch: null, picking: false, manual: false, applied: null, shown: 10 };
+  function distM(a, b, c, d) {
+    const r = Math.PI / 180, x = Math.sin(((c - a) * r) / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(((d - b) * r) / 2) ** 2;
+    return 12742000 * Math.asin(Math.sqrt(x));
+  }
+  const distOf = (o) => (o.latitude && o.longitude ? distM(me.lat, me.lng, o.latitude, o.longitude) : null);
+  const fmtDist = (m) => (m < 1000 ? Math.round(m / 10) * 10 + " m" : (m / 1000).toLocaleString("id-ID", { maximumFractionDigits: m < 10000 ? 1 : 0 }) + " km");
+  const routeUrl = (o) => `https://www.google.com/maps/dir/?api=1&destination=${o.latitude},${o.longitude}`;
+  const RAW = window.OUTLET_DATA;
+  RAW.rows.forEach((r) => { const o = {}; RAW.cols.forEach((c, i) => { o[c] = r[i]; }); addOutlet(o); });
+  const baseCount = all.length;
+  reindex();
+  const photosOf = (o) => P.photos.flatMap((c, i) => String(o[c] || "").split(",").map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)).map((u) => [P.photoNames[i], u]));
+  function phoneLinks(o) {
+    const n = String(o.Telepon || "").replace(/\D/g, "");
+    if (n.length < 8) return "";
+    const wa = n.startsWith("0") ? "62" + n.slice(1) : n.startsWith("8") ? "62" + n : n;
+    return `<a class="btn btn-ghost" href="tel:${esc(o.Telepon.replace(/[^\d+]/g, ""))}">Telepon</a><a class="btn btn-ghost" href="https://wa.me/${wa}" target="_blank" rel="noopener">WhatsApp</a>`;
+  }
+
+  // ---------- kunjungan ----------
+  // base: kunjungan dari Google Sheet per outlet, urut waktu. Isian yang belum terkirim (queue) ditumpuk
+  // di atasnya. visits: kunjungan terakhir tiap outlet, yang menentukan warna dan hitungan.
+  let base = new Map();
+  const visits = new Map(), hist = new Map();
+  const S = { needKey: false, loadedAt: null, failed: false, ver: 0, sig: "", saves: 0, shared: [] };
+  const canNew = () => P.perVisit || S.ver >= 3;
+  const canEdit = () => !P.perVisit || S.ver >= 3;
+  const hasFollow = () => P.perVisit || S.ver >= 3;
+  const Q_KEY = `kunjungan-antrean-${KEY}`;
+  let memQueue = null;
+  const queue = () => memQueue || lsJson(Q_KEY, []);
+  function setQueue(q) { memQueue = lsSet(Q_KEY, JSON.stringify(q)) ? null : q; }
+
+  function applyOp(map, q) {
+    const l = [...(map.get(q.id) || [])];
+    const at = P.perVisit ? l.findIndex((v) => v.vid === q.rec.vid) : l.length - 1;
+    if (q.op === "new") { if (!l.some((v) => v.vid === q.rec.vid)) l.push(q.rec); }
+    else if (q.op === "cancel") { if (at >= 0) l.splice(at, 1); }
+    else if (at >= 0) l[at] = q.rec;
+    else l.push(q.rec);
+    map.set(q.id, l.sort((a, b) => String(a.at).localeCompare(String(b.at))));
+  }
+  function rebuild() {
+    const m = new Map(base);
+    queue().forEach((q) => applyOp(m, { ...q, rec: { ...q.rec, pending: true } }));
+    hist.clear(); visits.clear();
+    m.forEach((l, id) => { if (l.length) { hist.set(id, l); visits.set(id, l[l.length - 1]); } });
+  }
+  function guessed(rec, g) { return g ? Object.assign(rec, { result: g.result, reasons: g.reasons, inferred: true }) : rec; }
+
+  // AHS: satu baris sheet = satu kunjungan.
+  function readPerVisit(rows) {
+    const code = new Map(), name = new Map(), m = new Map();
+    all.forEach((o) => { if (P.codeCol && o[P.codeCol]) code.set(String(o[P.codeCol]), o.id); name.set(nameOf(o).trim().toUpperCase(), o.id); });
+    rows.forEach((r) => {
+      const t = new Date(r.visit_time);
+      const id = (byKey.has(r.outlet_id) && r.outlet_id) || code.get(r.outlet_code) || name.get(String(r.outlet_name).trim().toUpperCase());
+      if (!r.id || isNaN(t) || !id) return;
+      const rec = { vid: r.id, visited: true, at: t.toISOString(), by: r.sales_name, note: r.notes, followUp: r.follow_up_date, dist: r.dist, updatedBy: r.updated_by, updatedAt: r.updated_at, ...P.read(r.hasil) };
+      if (!rec.result) guessed(rec, P.guess(r.notes, !!r.follow_up_date));
+      (m.get(id) || m.set(id, []).get(id)).push(rec);
+    });
+    m.forEach((l) => l.sort((a, b) => a.at.localeCompare(b.at)));
+    return m;
+  }
+  // LM & Beruang: satu baris per outlet, ditambah catatan di tab Riwayat (skrip versi 3).
+  function readPerOutlet(j) {
+    const inf = window.INFERRED_RESULTS || { items: {} }, m = new Map(), split = (s) => String(s || "").split("; ").filter(Boolean);
+    (j.history || []).forEach((h) => {
+      const l = m.get(h.id) || m.set(h.id, []).get(h.id);
+      const rec = { vid: h.vid, visited: true, at: h.at || h.savedAt, by: h.by, result: h.result, reasons: split(h.reasons), note: h.note, followUp: h.followUp, dist: h.dist, updatedAt: h.savedAt };
+      if (h.jenis === "Dibatalkan") l.pop();
+      else if (h.jenis === "Dipulihkan") { /* isian sebelumnya sudah ada di daftar */ }
+      else if (h.jenis === "Perbaikan" && l.length) l[l.length - 1] = { ...rec, dist: h.dist === "" ? l[l.length - 1].dist : h.dist };
+      else l.push(rec);
+    });
+    const now = new Map();
+    j.visits.forEach((v) => {
+      const rec = { vid: v.id, visited: v.visited, at: v.visitedAt || v.updatedAt, by: v.by, result: v.result || "", reasons: split(v.reasons), note: v.note, followUp: v.followUp || "", dist: v.dist, updatedAt: v.updatedAt, updatedBy: v.updatedBy };
+      // Hasil dari catatan dipakai hanya bila kolom hasil kosong dan catatannya belum berubah.
+      const g = inf.items[v.id];
+      if (!rec.result && g && (g.h ? g.h === noteHash(rec.note) : !rec.updatedAt || rec.updatedAt <= inf.asOf)) guessed(rec, g);
+      // Baris utama adalah kunjungan terakhir; riwayat melengkapi kunjungan sebelumnya.
+      const old = (m.get(v.id) || []).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      now.set(v.id, [...old.slice(0, -1), rec]);
+    });
+    return now;
+  }
+
+  async function api(body) {
+    const url = API + "?action=visits&key=" + encodeURIComponent(lsGet(P.ls.key)) + "&t=" + Date.now();
+    const res = await fetch(body ? API : url, body && { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ key: lsGet(P.ls.key), ...body }) });
+    const j = await res.json();
+    if (!j.ok) {
+      if (j.error === "kode") { S.needKey = true; renderSync(); }
+      throw { code: j.error || "api" };
+    }
+    return j;
+  }
+  async function load() {
+    const mark = S.saves;
+    try {
+      const j = await api();
+      if (mark !== S.saves) return load(); // ada isian terkirim selama memuat: jawaban ini sudah usang
+      Object.assign(S, { needKey: false, failed: false, loadedAt: new Date(), ver: j.version || 1 });
+      const sig = JSON.stringify([j.visits, j.history, j.outlets, S.ver]);
+      if (sig !== S.sig) {
+        S.sig = sig;
+        applyShared(j.outlets || []);
+        base = P.perVisit ? readPerVisit(j.visits) : readPerOutlet(j);
+        rebuild(); refresh();
+      }
+      renderSync(); flush();
+    } catch (e) {
+      if (e?.code !== "kode") { S.failed = true; if (e instanceof Error && !(e instanceof TypeError) && !(e instanceof SyntaxError)) console.error(e); }
+      renderSync();
+    }
+  }
+  let flushing = false;
+  async function flush() {
+    if (flushing || !queue().length || navigator.onLine === false) { renderSync(); return; }
+    flushing = true;
+    const stuck = new Set();
+    try {
+      for (let q; (q = queue().find((x) => !stuck.has(x.id)));) {
+        try {
+          for (const b of q.bodies) await api(b);
+        } catch (e) {
+          if (!e?.code || e.code === "kode") break; // tidak ada sinyal atau kode tim salah: coba lagi nanti
+          stuck.add(q.id);
+          continue;
+        }
+        S.saves++;
+        applyOp(base, q);
+        setQueue(queue().filter((x) => x.req !== q.req));
+        S.sig = "";
+        rebuild();
+        if (q.told) toast("Terkirim ke Google Sheet.");
+      }
+    } finally {
+      flushing = false;
+      renderSync(); refresh();
+    }
+  }
+  function renderSync() {
+    const n = queue().length;
+    $("syncNote").textContent = S.needKey ? "Masukkan kode tim untuk melihat dan mengisi kunjungan."
+      : n ? `${fmt.format(n)} isian tersimpan di HP ini dan dikirim otomatis saat ada sinyal.`
+      : S.failed ? "Belum tersambung ke Google Sheet. Mencoba lagi sebentar lagi…"
+      : S.loadedAt ? "Tersambung ke Google Sheet tim, dimuat " + S.loadedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+      : "Memuat kunjungan dari Google Sheet…";
+    $("keyForm").hidden = !S.needKey;
+  }
+  $("keyForm").addEventListener("submit", (e) => { e.preventDefault(); lsSet(P.ls.key, $("teamKey").value.trim()); load(); });
+
+  // op: new (kunjungan baru), edit (perbaiki isian terakhir), cancel (batalkan)
+  function bodiesFor(o, op, rec, before) {
+    const now = new Date().toISOString();
+    if (P.perVisit) {
+      const hasil = P.write(rec.result, rec.reasons);
+      if (op !== "new") return [{ action: op === "edit" ? "ubah" : "batal", visit_id: rec.vid, diperbarui_oleh: rec.updatedBy, diperbarui_pada: now,
+        ...(op === "edit" ? { hasil, catatan: rec.note, tanggal_follow_up: rec.followUp, waktu_kunjungan: rec.at } : {}) }];
+      return [{ area: P.kotaTab(o.Kota), visit_id: rec.vid, outlet_id: o.id, waktu_kunjungan: rec.at, dicatat_pada: now, salesman: rec.by, hasil, tanggal_follow_up: rec.followUp, catatan: rec.note,
+        kode_outlet: o["Kode Outlet"] || "", nama_outlet: nameOf(o), alamat: o.Alamat || "", kelurahan: o.Kelurahan || "", kecamatan: o.Kecamatan || "", kota: o.Kota || "", rayon: o.Rayon || "",
+        lat_outlet: o.latitude, lng_outlet: o.longitude, lat_sales: rec.lat ?? "", lng_sales: rec.lng ?? "", jarak_sales_ke_outlet_m: rec.dist ?? "" }];
+    }
+    const head = { id: o.id, nama: nameOf(o), rsm: o.RSM, kecamatan: o.Kecamatan, kelurahan: o.Kelurahan };
+    const body = (r, jenis, extra) => ({ ...head, req: uid(), jenis, visited: r.visited !== false, visitedAt: r.visited !== false ? r.at : "", updatedAt: now, by: r.by, updatedBy: rec.updatedBy || r.by,
+      result: r.result, reasons: r.reasons.join("; "), note: r.note, followUp: r.followUp || "", ...extra });
+    if (op === "cancel") return [{ ...head, req: uid(), remove: true, updatedAt: now, updatedBy: rec.updatedBy }].concat(before ? [body(before, "Dipulihkan", { dist: before.dist ?? "" })] : []);
+    return [op === "new" ? { ...body(rec, "Kunjungan", { lat: rec.lat ?? "", lng: rec.lng ?? "", dist: rec.dist ?? "" }), req: rec.vid } : body(rec, "Perbaikan", {})];
+  }
+  function saveVisit(o, op, rec) {
+    const l = hist.get(o.id) || [], before = op === "cancel" && !P.perVisit ? l[l.length - 2] : null;
+    const q = { req: uid(), id: o.id, op, rec, bodies: bodiesFor(o, op, rec, before) };
+    if (navigator.onLine === false) q.told = true;
+    setQueue([...queue(), q]);
+    rebuild(); refresh();
+    const sent = () => !queue().some((x) => x.req === q.req);
+    return flush().then(() => {
+      if (sent()) return true;
+      setQueue(queue().map((x) => (x.req === q.req ? { ...x, told: true } : x)));
+      return false;
+    });
+  }
+
+  const statusKey = (o) => { const v = visits.get(o.id); return v?.result && STATUS[v.result] ? v.result : v?.visited ? "visited" : "todo"; };
   const statusOf = (o) => STATUS[statusKey(o)];
   const isVisited = (o) => statusKey(o) !== "todo";
   const reasonsOf = (o) => visits.get(o.id)?.reasons || [];
-  function pill(o, short) {
-    const st = statusOf(o);
-    return `<span class="pill pill-${st.cls}">${short ? st.short : st.label}</span>`;
+  const pillOf = (st, short) => `<span class="pill pill-${st.cls}">${short ? st.short : st.label}</span>`;
+  const pill = (o, short) => pillOf(statusOf(o), short);
+  const badge = (o) => (o.Baru || o._new ? '<span class="new">BARU</span> ' : "");
+
+  // ---------- kepala halaman ----------
+  $("prog").innerHTML = '<i id="progInd"></i>' + Object.entries(window.PROGRAMS).map(([k, p]) => {
+    const n = lsGet("kunjungan-persen-" + k);
+    return `<a href="#${k}" data-k="${k}" ${k === KEY ? 'aria-current="page"' : ""}>${p.tab}<small id="pct-${k}">${n ? esc(n) + " didatangi" : "Buka"}</small></a>`;
+  }).join("");
+  $("progInd").style.transform = `translateX(calc(${Object.keys(window.PROGRAMS).indexOf(KEY)} * (100% + 4px)))`;
+  lsSet("kunjungan-program", KEY);
+  $("title").textContent = P.title;
+  document.title = P.title;
+  function switchTo(k) {
+    if (!window.PROGRAMS[k] || k === KEY) return;
+    lsSet("kunjungan-program", k); // dipakai bila tanda # hilang
+    document.body.classList.add("leaving");
+    setTimeout(() => location.reload(), calm ? 0 : 180);
+  }
+  addEventListener("hashchange", () => switchTo(location.hash.slice(1).toLowerCase()));
+  const wave = (a, y) => { let d = `M0 ${y}`; for (let x = 0; x < 360; x += 60) d += `q15 ${-a} 30 0t30 0`; return d + "V200H0Z"; };
+  (function vessel() {
+    const v = P.vessel;
+    $("vessel").innerHTML = `<clipPath id="cp"><path d="${v.shape}"/></clipPath><path d="${v.shape}" fill="var(--glass)"/><g clip-path="url(#cp)"><g id="lvl" style="transform:translateY(180px)">
+      <path class="wv b" d="${wave(9, 2)}" fill="var(--liquid2)" opacity=".6"/><path class="wv" d="${wave(8, 6)}" fill="var(--liquid)"/>
+      ${[34, 52, 70, 86, 61].map((x, i) => `<circle class="bub" cx="${x}" cy="${84 + i * 4}" r="${3 + (i % 3)}" fill="${v.bubble}" style="animation-delay:${-i * 0.83}s"/>`).join("")}</g></g>${v.cap}
+      <path d="${v.shape}" fill="none" stroke="var(--on)" stroke-width="4" stroke-linejoin="round"/>`;
+  })();
+  let shownBig = 0, bigTo = -1;
+  function renderHero() {
+    const n = outlets.filter(isVisited).length, k = outlets.length ? n / outlets.length : 0;
+    $("heroOf").textContent = `dari ${fmt.format(outlets.length)} outlet sudah didatangi (${pct(n, outlets.length)})`;
+    if (S.loadedAt) { $("pct-" + KEY).textContent = pct(n, outlets.length) + " didatangi"; lsSet("kunjungan-persen-" + KEY, pct(n, outlets.length)); }
+    if (n === bigTo) return;
+    bigTo = n;
+    $("lvl").getBoundingClientRect();
+    $("lvl").style.transform = `translateY(${172 - (172 - P.vessel.top) * k}px)`;
+    const from = shownBig, t0 = performance.now(), end = () => { shownBig = n; $("heroBig").textContent = fmt.format(n); };
+    if (calm) return end();
+    const step = (t) => {
+      if (bigTo !== n) return;
+      const q = Math.min(1, Math.max(0, (t - t0) / 1300));
+      shownBig = Math.round(from + (n - from) * (1 - (1 - q) ** 4)); $("heroBig").textContent = fmt.format(shownBig);
+      if (q < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    setTimeout(() => { if (bigTo === n) end(); }, 1400);
   }
 
-  function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
-  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* abaikan */ } }
-
-  // Hash catatan (djb2 atas unit UTF-16), sama dengan yang dipakai saat membaca catatan lama.
-  function noteHash(t) {
-    let h = 5381;
-    const str = String(t || "").trim();
-    for (let i = 0; i < str.length; i++) h = (Math.imul(h, 33) + str.charCodeAt(i)) >>> 0;
-    return h.toString(16);
-  }
-
-  async function apiLoad() {
-    const res = await fetch(API + "?key=" + encodeURIComponent(lsGet(API_KEY_LS)));
-    const j = await res.json();
-    if (!j.ok) {
-      store.needKey = j.error === "kode";
-      renderSyncNote();
-      throw { code: j.error };
-    }
-    store.needKey = false;
-    store.loadedAt = new Date();
-    const sig = JSON.stringify(j.visits);
-    if (sig === store.lastSig) { renderSyncNote(); return; }
-    store.lastSig = sig;
-    visits.clear();
-    store.apiVersion = j.version || 1;
-    const inf = window.INFERRED_RESULTS || { items: {} };
-    j.visits.forEach((v) => {
-      const rec = Object.assign({}, v, {
-        result: v.result || "",
-        reasons: String(v.reasons || "").split("; ").filter(Boolean),
-      });
-      // Kunjungan lama (sebelum ada pilihan hasil): pakai hasil yang diperkirakan dari catatannya,
-      // selama hasilnya masih kosong dan catatannya belum diubah sejak diperkirakan.
-      const guess = inf.items[v.id];
-      const fresh = guess && (guess.h ? guess.h === noteHash(rec.note) : !rec.updatedAt || rec.updatedAt <= inf.asOf);
-      if (!rec.result && fresh) {
-        Object.assign(rec, { result: guess.result, reasons: guess.reasons, inferred: true });
-      }
-      visits.set(v.id, rec);
-    });
-    renderSyncNote();
-    refresh();
-  }
-
-  async function apiSave(o, rec) {
-    const body = Object.assign({
-      key: lsGet(API_KEY_LS), id: o.id, nama: o["Store Name"] || o.name,
-      kecamatan: o.Kecamatan, kelurahan: o.Kelurahan, remove: !rec,
-    }, rec || {});
-    if (rec) body.reasons = (rec.reasons || []).join("; ");
-    const res = await fetch(API, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(body),
-    });
-    const j = await res.json();
-    if (!j.ok) {
-      if (j.error === "kode") { store.needKey = true; renderSyncNote(); }
-      throw { code: j.error === "kode" ? "kode" : "api" };
-    }
-  }
-
-  function loadLocal() {
-    try {
-      Object.entries(JSON.parse(localStorage.getItem(LS_KEY) || "{}")).forEach(([k, v]) => visits.set(k, v));
-    } catch (e) { /* storage tidak tersedia */ }
-  }
-  function saveLocal() {
-    try { localStorage.setItem(LS_KEY, JSON.stringify(Object.fromEntries(visits))); } catch (e) { /* abaikan */ }
-  }
-  function renderSyncNote() {
-    const text = {
-      pending: "Menghubungkan penyimpanan…",
-      shared: store.canWrite ? "Tanda kunjungan tersimpan bersama untuk semua yang membuka halaman ini" : "Kamu hanya bisa melihat tanda kunjungan",
-      local: "Tanda kunjungan tersimpan di browser ini saja",
-      api: store.needKey ? "Masukkan kode tim untuk melihat dan menandai kunjungan"
-        : store.loadedAt ? "Tanda kunjungan tersimpan di Google Sheet tim · dimuat " +
-          store.loadedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
-        : "Memuat tanda kunjungan dari Google Sheet…",
-    }[store.mode];
-    $("syncNote").textContent = text;
-    $("keyForm").hidden = !store.needKey;
-  }
-
-  $("keyForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    lsSet(API_KEY_LS, $("teamKey").value.trim());
-    apiLoad().catch(() => {});
+  // ---------- filter ----------
+  const options = (l, keep, el) => {
+    const cur = keep ? el.value : "";
+    el.innerHTML = '<option value="">Semua</option>' + l.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    el.value = l.includes(cur) ? cur : "";
+  };
+  $("fSearch").placeholder = P.searchHint;
+  $("fVisit").innerHTML = `<option value="">Semua</option><option value="todo">Belum didatangi</option><option value="sudah">Sudah didatangi (semua hasil)</option>
+    ${RESULTS.map((r) => `<option>${r}</option>`).join("")}<option value="visited">Didatangi, belum ada hasil</option>`;
+  $("fReason").innerHTML = '<option value="">Semua</option>' + Object.entries(P.reasons).map(([r, l]) => `<optgroup label="${r}">${l.map((x) => `<option>${esc(x)}</option>`).join("")}</optgroup>`).join("") + `<option value="${OTHER}">Lainnya (isian sendiri)</option>`;
+  const chipSets = P.chips.map(() => new Set());
+  $("fProg").innerHTML = P.selects.map(([l], i) => `<label class="field"><span>${l}</span><select data-sel="${i}"></select></label>`).join("") +
+    P.chips.map((c, i) => `<fieldset class="field"><legend>${c.title}</legend><div class="chips" data-chips="${i}">${c.items.map((x) => `<button type="button" class="chip" aria-pressed="false" data-v="${esc(x)}">${esc(x)}</button>`).join("")}</div></fieldset>`).join("");
+  const progSel = [...document.querySelectorAll("[data-sel]")];
+  $("fProg").addEventListener("click", (e) => {
+    const b = e.target.closest(".chip");
+    if (!b) return;
+    const set = chipSets[b.parentNode.dataset.chips], v = b.dataset.v, on = !set.has(v);
+    if (on) set.add(v); else set.delete(v);
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    apply();
   });
 
-  async function initStore() {
-    if (store.mode === "local") { loadLocal(); renderSyncNote(); return; }
-    if (store.mode === "api") {
-      renderSyncNote();
-      const load = () => apiLoad().catch((err) => {
-        if (err?.code !== "kode") $("syncNote").textContent = "Gagal memuat dari Google Sheet. Mencoba lagi sebentar lagi…";
-      });
-      load();
-      setInterval(() => { if (!document.hidden) load(); }, 30000);
-      return;
-    }
-    renderSyncNote();
-    const db = await window.claude.use("db");
-    if (!db) { store.mode = "local"; loadLocal(); renderSyncNote(); refresh(); return; }
-    store.db = db;
-    store.user = await window.claude.use("user");
-    store.uid = store.user ? await store.user.id() : null;
-    store.canWrite = (store.user ? await store.user.can("data.write") : null) !== false;
-    store.mode = "shared";
-    renderSyncNote();
-    db.collection("visits").onSnapshot((snap) => {
-      visits.clear();
-      snap.docs.forEach((d) => visits.set(d.id, d.data()));
-      refresh();
-    }, () => {
-      $("syncNote").textContent = "Koneksi penyimpanan terputus. Muat ulang halaman untuk menyambung lagi.";
-    });
-  }
-
-  async function saveVisit(o, rec) {
-    const id = o.id;
-    if (store.mode === "api") {
-      await apiSave(o, rec);
-      if (rec) visits.set(id, rec); else visits.delete(id);
-      refresh();
-      return;
-    }
-    if (store.mode === "shared") {
-      const ref = store.db.doc("visits/" + id);
-      if (rec) await ref.set(rec); else await ref.delete();
-      return;
-    }
-    if (rec) visits.set(id, rec); else visits.delete(id);
-    saveLocal();
-    refresh();
-  }
-
-  async function names(ids) {
-    const list = [...new Set(ids.filter(Boolean))];
-    // Di Google Sheet, `by` sudah berupa nama yang diketik petugas.
-    if (store.mode === "api") return Object.fromEntries(list.map((n) => [n, n]));
-    if (!store.user || !list.length) return {};
-    const ps = await store.user.profiles(list);
-    return Object.fromEntries(list.map((id) => [id, ps[id]?.name || ""]));
-  }
-
-  // ---------- filters ----------
-  const selects = {
-    fKota: "Kota", fKel: "Kelurahan", fType: "Store Type",
-    fAccess: "Store Access Type", fComm: "Retail Community", fTop: "Top Seller AMDK",
-  };
-  fillSelect($("fKota"), uniq(outlets, "Kota"));
-  fillSelect($("fType"), uniq(outlets, "Store Type"));
-  fillSelect($("fAccess"), uniq(outlets, "Store Access Type"));
-  fillSelect($("fComm"), uniq(outlets, "Retail Community"));
-  fillSelect($("fTop"), uniq(outlets, "Top Seller AMDK"));
-
-  // Kecamatan bisa dipilih lebih dari satu: daftar centang dengan pencarian.
   const kecSel = new Set();
   let kecOptions = [];
-  function renderKecLabel() {
-    const list = [...kecSel];
-    $("fKecLabel").textContent = !list.length ? "Semua"
-      : list.length <= 2 ? list.join(", ") : `${list.slice(0, 2).join(", ")} +${list.length - 2}`;
+  function renderKec() {
+    const q = $("fKecSearch").value.trim().toLowerCase(), l = [...kecSel];
+    $("fKecLabel").textContent = !l.length ? "Semua" : l.length <= 2 ? l.join(", ") : `${l.slice(0, 2).join(", ")} +${l.length - 2}`;
+    $("fKecList").innerHTML = kecOptions.filter(([k]) => !q || k.toLowerCase().includes(q)).map(([k, c]) => `<label class="multi-opt"><input type="checkbox" value="${esc(k)}" ${kecSel.has(k) ? "checked" : ""}>
+      <span>${esc(k)}</span><small>${fmt.format(c)}</small></label>`).join("") || '<p class="multi-empty">Tidak ada kecamatan yang cocok.</p>';
   }
-  function renderKecList() {
-    const q = $("fKecSearch").value.trim().toLowerCase();
-    $("fKecList").innerHTML = kecOptions.filter(([k]) => !q || k.toLowerCase().includes(q))
-      .map(([k, c]) => `<label class="multi-opt"><input type="checkbox" value="${esc(k)}" ${kecSel.has(k) ? "checked" : ""}>
-        <span>${esc(k)}</span><small>${fmt.format(c)}</small></label>`).join("")
-      || '<p class="multi-empty">Tidak ada kecamatan yang cocok.</p>';
-  }
-  function setKecPanel(open) {
-    $("fKecPanel").hidden = !open;
-    $("fKecBtn").setAttribute("aria-expanded", String(open));
-    if (open && !matchMedia("(pointer: coarse)").matches) $("fKecSearch").focus();
-  }
-  $("fKecBtn").addEventListener("click", () => setKecPanel($("fKecPanel").hidden));
-  $("fKecSearch").addEventListener("input", renderKecList);
-  $("fKecList").addEventListener("change", (e) => {
-    if (!e.target.matches("input[type=checkbox]")) return;
-    if (e.target.checked) kecSel.add(e.target.value); else kecSel.delete(e.target.value);
-    renderKecLabel(); cascade(); apply();
-  });
-  $("fKecClear").addEventListener("click", () => {
-    kecSel.clear(); $("fKecSearch").value = "";
-    renderKecList(); renderKecLabel(); cascade(); apply();
-  });
-  document.addEventListener("click", (e) => { if (!e.target.closest("#fKec")) setKecPanel(false); });
-
   function cascade() {
-    const kota = $("fKota").value;
-    const byKota = kota ? outlets.filter((o) => o.Kota === kota) : outlets;
-    kecOptions = countBy(byKota, (o) => o.Kecamatan).sort((a, b) => a[0].localeCompare(b[0], "id"));
-    const avail = new Set(kecOptions.map(([k]) => k));
-    [...kecSel].forEach((k) => { if (!avail.has(k)) kecSel.delete(k); });
-    renderKecList(); renderKecLabel();
-    fillSelect($("fKel"), uniq(kecSel.size ? byKota.filter((o) => kecSel.has(o.Kecamatan)) : byKota, "Kelurahan"), true);
+    const inKota = $("fKota").value ? outlets.filter((o) => o.Kota === $("fKota").value) : outlets;
+    kecOptions = countBy(inKota, (o) => o._kec).sort((a, b) => byId(a[0], b[0]));
+    const has = new Set(kecOptions.map(([k]) => k));
+    [...kecSel].forEach((k) => { if (!has.has(k)) kecSel.delete(k); });
+    renderKec();
+    options(uniq(kecSel.size ? inKota.filter((o) => kecSel.has(o._kec)) : inKota, "Kelurahan"), true, $("fKel"));
   }
-  cascade();
-
-  function makeChips(el, items, set) {
-    el.innerHTML = items.map((b) => `<button type="button" class="chip" data-v="${esc(b)}">${esc(b)}</button>`).join("");
-    el.addEventListener("click", (e) => {
-      const btn = e.target.closest(".chip");
-      if (!btn) return;
-      const v = btn.dataset.v;
-      set.has(v) ? set.delete(v) : set.add(v);
-      btn.classList.toggle("on", set.has(v));
-      apply();
-    });
+  function fillFilters() {
+    options(uniq(outlets, "Kota"), true, $("fKota"));
+    progSel.forEach((el, i) => options(countBy(outlets, (o) => o[P.selects[i][1]]).map(([k]) => k).sort(byId), true, el));
+    cascade();
   }
-  makeChips($("fBrands"), BRANDS, state.brands);
-  makeChips($("fCool"), COOLERS, state.coolers);
-
-  Object.keys(selects).concat("fVisit", "fReason", "fRadius").forEach((id) => $(id).addEventListener("change", () => {
-    if (id === "fKota") cascade();
+  function kecPanel(open) {
+    $("fKecPanel").hidden = !open; $("fKecBtn").setAttribute("aria-expanded", open);
+    if (open && !touch) $("fKecSearch").focus();
+  }
+  $("fKecBtn").addEventListener("click", () => kecPanel($("fKecPanel").hidden));
+  $("fKecSearch").addEventListener("input", renderKec);
+  $("fKecList").addEventListener("change", (e) => { if (e.target.checked) kecSel.add(e.target.value); else kecSel.delete(e.target.value); cascade(); apply(); });
+  $("fKecClear").addEventListener("click", () => { kecSel.clear(); $("fKecSearch").value = ""; cascade(); apply(); });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#fKec")) kecPanel(false); });
+  $("filters").addEventListener("change", (e) => {
+    if (!e.target.matches("select")) return;
+    if (e.target.id === "fKota") cascade();
+    if (e.target.id === "fRadius") { $("fKmBox").hidden = e.target.value !== "x"; if (e.target.value === "x") $("fKm").focus(); }
     apply();
-  }));
-  let t;
-  $("fSearch").addEventListener("input", () => { clearTimeout(t); t = setTimeout(apply, 150); });
+  });
+  let typing;
+  ["fSearch", "fKm"].forEach((id) => $(id).addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(apply, 200); }));
   $("btnReset").addEventListener("click", () => {
-    $("fSearch").value = "";
-    $("fVisit").value = "";
-    $("fReason").value = "";
-    $("fRadius").value = "";
-    Object.keys(selects).forEach((id) => { $(id).value = ""; });
-    kecSel.clear(); $("fKecSearch").value = "";
-    state.brands.clear(); state.coolers.clear();
-    document.querySelectorAll(".chip.on").forEach((c) => c.classList.remove("on"));
+    $("filters").querySelectorAll("select, input:not([type=checkbox])").forEach((el) => { el.value = ""; });
+    $("fKmBox").hidden = true; kecSel.clear(); chipSets.forEach((s) => s.clear());
+    document.querySelectorAll(".chip.on").forEach((c) => { c.classList.remove("on"); c.setAttribute("aria-pressed", false); });
     cascade(); apply();
   });
-  function setFiltersOpen(open) {
-    $("filters").classList.toggle("open", open);
-    document.body.classList.toggle("no-scroll", open || !$("modal").classList.contains("hidden"));
-  }
-  $("btnFilters").addEventListener("click", () => setFiltersOpen(!$("filters").classList.contains("open")));
-  $("btnFiltersClose").addEventListener("click", () => setFiltersOpen(false));
-  $("btnApply").addEventListener("click", () => { setFiltersOpen(false); window.scrollTo(0, 0); });
+  function openFilters(open) { $("filters").classList.toggle("open", open); lockScroll(); }
+  function lockScroll() { document.body.classList.toggle("no-scroll", $("filters").classList.contains("open") || !$("modal").classList.contains("hidden")); }
+  $("btnFilters").addEventListener("click", () => openFilters(true));
+  $("btnFiltersClose").addEventListener("click", () => openFilters(false));
+  $("btnApply").addEventListener("click", () => { openFilters(false); $("tabs").scrollIntoView({ block: "start" }); });
+  const radiusM = () => { const v = $("fRadius").value; const n = v === "x" ? parseFloat($("fKm").value.replace(",", ".")) : +v; return me.lat != null && n > 0 ? n * 1000 : 0; };
 
-  function activeFilterCount() {
-    return [$("fSearch").value.trim(), $("fVisit").value, $("fReason").value, $("fRadius").value]
-      .concat(Object.keys(selects).map((id) => $(id).value)).filter(Boolean).length
-      + state.brands.size + state.coolers.size + (kecSel.size ? 1 : 0);
-  }
-
-  function apply(keepView) {
-    const q = $("fSearch").value.trim().toLowerCase();
-    const visit = $("fVisit").value;
-    const reason = $("fReason").value;
-    const radius = me.lat != null ? +$("fRadius").value : 0;
-    const sel = Object.entries(selects).map(([id, key]) => [key, $(id).value]).filter(([, v]) => v);
-    filtered = outlets.filter((o) => {
-      if (q && !o._search.includes(q)) return false;
-      if (kecSel.size && !kecSel.has(o.Kecamatan)) return false;
-      if (visit) {
-        const k = statusKey(o);
-        if (visit === "belum" ? k !== "todo" : visit === "sudah" ? k === "todo" : k !== visit) return false;
-      }
+  function matches(skipStatus) {
+    const words = $("fSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const visit = skipStatus ? "" : $("fVisit").value, reason = $("fReason").value, r = radiusM();
+    const eq = [["Kota", $("fKota").value], ["Kelurahan", $("fKel").value], ...progSel.map((el, i) => [P.selects[i][1], el.value])].filter(([, v]) => v);
+    return (o) => {
+      if (!words.every((w) => o._search.includes(w))) return false;
+      if (kecSel.size && !kecSel.has(o._kec)) return false;
+      if (visit && (visit === "sudah" ? !isVisited(o) : statusKey(o) !== visit)) return false;
       if (reason && !reasonsOf(o).some((x) => (reason === OTHER ? x.startsWith(OTHER) : x === reason))) return false;
-      if (radius && o._dist > radius) return false;
-      for (const [k, v] of sel) if (o[k] !== v) return false;
-      for (const b of state.brands) if (!o._brands.includes(b)) return false;
-      for (const c of state.coolers) if (o[c + " Availability"] !== "Ya") return false;
-      return true;
-    });
-    if (!keepView) state.page = 0;
-    renderKpis(); renderMap(keepView); renderTable(); renderNearby();
-    // Ringkasan cukup digambar saat tabnya dibuka.
-    if (activeTab === "summary") renderSummary(); else summaryDirty = true;
-    if (activeTab === "monitor") renderMonitoring(); else monitorDirty = true;
-    const n = activeFilterCount();
-    $("filterCount").textContent = n;
-    $("filterCount").hidden = !n;
+      if (r && !(o._dist <= r)) return false;
+      return eq.every(([k, v]) => String(o[k]) === v) && P.chips.every((c, i) => [...chipSets[i]].every((x) => c.test(o, x)));
+    };
+  }
+  let activeTab = "map", first = true;
+  const dirty = {}, renders = { map: () => { renderKeys(); renderMap(dirty.map === "fit"); renderNearby(); }, table: renderTable, history: renderHistory, monitor: renderMonitoring, summary: renderSummary };
+  function draw() { if (dirty[activeTab]) { renders[activeTab](); dirty[activeTab] = false; } }
+  function apply(keepView) {
+    const keep = keepView === true;
+    filtered = outlets.filter(matches());
+    if (!keep) { state.page = 0; logShown = PAGE; }
+    Object.keys(renders).forEach((k) => { if (k !== "map" || !keep) dirty[k] = k === "map" ? "fit" : true; else dirty.map = dirty.map || true; });
+    renderHero(); draw();
+    const n = [...$("filters").querySelectorAll("select, #fSearch")].filter((el) => el.value.trim()).length + chipSets.reduce((s, c) => s + c.size, 0) + (kecSel.size ? 1 : 0);
+    $("filterCount").textContent = n; $("filterCount").hidden = !n;
     $("btnApply").textContent = `Lihat ${fmt.format(filtered.length)} outlet`;
   }
-  let activeTab = "map";
-  let summaryDirty = true;
-  let monitorDirty = true;
-  // Dipanggil saat data kunjungan berubah: jangan geser peta atau halaman tabel.
+  // Data kunjungan berubah: peta dan halaman tabel tidak digeser.
   function refresh() { apply(true); }
 
-  // ---------- KPIs ----------
-  function renderKpis() {
-    const n = filtered.length;
-    const pct = (k) => (n ? Math.round((filtered.filter((o) => o._brands.includes(k)).length / n) * 100) : 0);
-    const avgRev = n ? filtered.reduce((s, o) => s + o._rev, 0) / n : 0;
-    const cooler = filtered.filter((o) => COOLERS.some((c) => o[c + " Availability"] === "Ya")).length;
-    const kec = new Set(filtered.map((o) => o.Kecamatan)).size;
-    const visited = filtered.filter(isVisited).length;
-    $("kpis").innerHTML = [
-      ["Jumlah outlet", fmt.format(n), `dari ${fmt.format(outlets.length)} total`],
-      ["Sudah didatangi", fmt.format(visited), n ? `${Math.round((visited / n) * 100)}% · ${fmt.format(n - visited)} belum` : "–"],
-      ...RESULTS.map((res) => {
-        const c = filtered.filter((o) => statusKey(o) === res).length;
-        return [res, fmt.format(c), visited ? `${Math.round((c / visited) * 100)}% dari yang didatangi` : "–"];
-      }),
-      ["Kecamatan", fmt.format(kec), `${new Set(filtered.map((o) => o.Kelurahan)).size} kelurahan`],
-      ["Rata-rata omzet/hari", rupiah(avgRev), "Daily Revenue Average"],
-      ["Punya pendingin", n ? Math.round((cooler / n) * 100) + "%" : "–", `${fmt.format(cooler)} outlet`],
-      ["Ada Aqua / Aquviva", `${pct("Aqua")}% / ${pct("Aquviva")}%`, "Brand presence"],
-    ].map(([l, v, h]) => `<div class="kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`).join("");
-  }
-
-  // ---------- map ----------
-  // Toleransi sentuh lebih lebar supaya titik kecil mudah diketuk di HP. Satu kanvas untuk semua
-  // gambar peta: kanvas kedua (mis. garis kelompok toko berlokasi sama) akan menutupi titik toko
-  // dan menelan kliknya.
-  const renderer = L.canvas({ tolerance: 10 });
-  const map = L.map("map", { preferCanvas: true, renderer, maxZoom: 19 }).setView([-6.32, 106.84], 11);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
-  }).addTo(map);
-  const cluster = L.markerClusterGroup({ chunkedLoading: true, showCoverageOnHover: false });
-  map.addLayer(cluster);
-
+  // ---------- peta ----------
+  // Satu kanvas untuk semua gambar peta: kanvas kedua akan menutupi titik toko dan menelan kliknya.
+  const renderer = L.canvas({ tolerance: touch ? 12 : 6 });
+  const map = L.map("map", { preferCanvas: true, renderer, maxZoom: 19 }).setView([-6.25, 106.86], 11);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+  const cluster = L.markerClusterGroup({ chunkedLoading: true, showCoverageOnHover: false, maxClusterRadius: 60 }).addTo(map);
+  const labels = L.layerGroup().addTo(map), meLayer = L.layerGroup().addTo(map), pings = L.layerGroup().addTo(map);
   const markers = new Map();
-  let shownKey = "";
-
-  function popupHtml(o) {
-    return `<div class="pop-title">${esc(o["Store Name"] || o.name)}</div>
-      <div>${pill(o)}</div>
-      <div>${esc(o["Store Type"])} · ${esc(o.Kelurahan)}, ${esc(o.Kecamatan)}</div>
-      <div>Top seller: <b>${esc(o["Top Seller AMDK"])}</b></div>
-      ${o._dist != null ? `<div>${fmtDist(o._dist)} dari lokasimu</div>` : ""}
-      <button class="btn pop-btn" data-open="${o._i}">Lihat detail</button>`;
-  }
-
+  let shownKey = null;
   function markerFor(o) {
     let m = markers.get(o._i);
     if (!m) {
-      m = L.circleMarker([o.latitude, o.longitude], { renderer, radius: 8, weight: 2, color: "#fff", fillOpacity: 0.95 });
-      m.bindPopup(() => popupHtml(o));
+      m = L.circleMarker([o.latitude, o.longitude], { renderer, radius: touch ? 9 : 8, weight: 2, color: "#fff", fillOpacity: 0.95 });
+      m.on("click", (e) => { L.DomEvent.stopPropagation(e); if (me.picking) pickAt(e.latlng); else showStore(o); });
       markers.set(o._i, m);
     }
-    const fill = statusOf(o).color;
-    if (m.options.fillColor !== fill) m.setStyle({ fillColor: fill });
+    const c = statusOf(o).color;
+    if (m.options.fillColor !== c) m.setStyle({ fillColor: c });
     return m;
   }
-
-  function renderMap(keepView) {
-    const list = filtered.filter((o) => o.latitude && o.longitude);
-    const key = list.map((o) => o._i).join(",");
-    const ms = list.map(markerFor);
-    // Isi peta hanya dibangun ulang bila daftar outletnya berubah; popup yang sedang terbuka tetap aman.
-    if (key !== shownKey) {
-      cluster.clearLayers();
-      cluster.addLayers(ms);
-      shownKey = key;
-    } else {
-      cluster.refreshClusters();
-    }
+  function renderMap(fit) {
+    const l = filtered.filter((o) => o.latitude && o.longitude), key = l.map((o) => o._i).join(","), ms = l.map(markerFor);
+    if (key !== shownKey) { cluster.clearLayers(); cluster.addLayers(ms); shownKey = key; }
     // Batas dihitung dari koordinat, bukan dari cluster yang masih memuat bertahap.
-    if (list.length && !keepView) {
-      map.fitBounds(L.latLngBounds(list.map((o) => [o.latitude, o.longitude])), { padding: [30, 30], maxZoom: 16 });
+    if (l.length && fit) {
+      // Toko dengan koordinat jauh melenceng tidak ikut menentukan tampilan awal.
+      const cut = (k) => { const s = l.map((o) => o[k]).sort((a, b) => a - b), d = first ? Math.floor(s.length * 0.003) : 0; return [s[d], s[s.length - 1 - d]]; };
+      const [a, b] = cut("latitude"), [c, d] = cut("longitude");
+      map.fitBounds([[a, c], [b, d]], { padding: [30, 30], maxZoom: 16 });
+      first = false;
     }
+    renderLabels();
   }
-  // ---------- lokasi saya ----------
-  const me = { lat: null, lng: null, acc: null, watch: null, picking: false, appliedAt: null, shown: 10 };
-  const meLayer = L.layerGroup().addTo(map);
+  // Nama toko tampil di peta bila yang terlihat tinggal sedikit.
+  function renderLabels() {
+    labels.clearLayers();
+    if (map.getZoom() < 15) return;
+    const b = map.getBounds(), seen = filtered.filter((o) => o.latitude && b.contains([o.latitude, o.longitude]));
+    if (seen.length > 30) return;
+    seen.forEach((o) => {
+      const m = markers.get(o._i);
+      if (m && cluster.hasLayer(m) && cluster.getVisibleParent(m) === m) L.tooltip({ permanent: true, direction: "top", offset: [0, -9], className: "store-label" }).setLatLng([o.latitude, o.longitude]).setContent(esc(nameOf(o))).addTo(labels);
+    });
+  }
+  map.on("moveend", renderLabels); cluster.on("animationend", renderLabels);
 
-  function distM(lat1, lng1, lat2, lng2) {
-    const rad = Math.PI / 180, dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
-    return 6371000 * 2 * Math.asin(Math.sqrt(a));
+  const SHOP = (c) => `<svg class="shop" viewBox="0 0 280 150" aria-hidden="true"><path class="s-wall" d="M58 62h164v76H58z"/><path class="s-roof" d="M50 30h180l12 34H38z" fill="${c}"/>
+    <path class="s-roof" d="M84 30l-6 34M118 30l-2 34M162 30l2 34M196 30l6 34" stroke="#fff" stroke-width="9" opacity=".55"/><path class="s-door" d="M74 82h46v56H74z"/><path class="s-win" d="M136 82h70v34h-70z"/><path class="s-ground" d="M20 138h240"/></svg>`;
+  // Toko tanpa foto survei: foto satelit bangunan di titik petanya. Ubin gambar biasa, tanpa kunci API.
+  const SAT_Z = 19;
+  function satHtml(o) {
+    if (!o.latitude || !o.longitude) return "";
+    const n = 2 ** SAT_Z, r = (o.latitude * Math.PI) / 180, x = ((o.longitude + 180) / 360) * n, y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n;
+    const tx = Math.floor(x), ty = Math.floor(y), tiles = [];
+    for (let j = -1; j <= 1; j++) for (let i = -2; i <= 2; i++) tiles.push(`<img alt="" src="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${SAT_Z}/${ty + j}/${tx + i}" style="left:${(tx + i - x) * 256}px;top:${(ty + j - y) * 256}px">`);
+    return `<div class="sat" role="img" aria-label="Foto satelit di titik toko"><div class="sat-in">${tiles.join("")}</div><i style="--c:${statusOf(o).color}"></i><span>Foto satelit titik toko</span><small>© Esri, Maxar</small></div>`;
   }
-  function fmtDist(m) {
-    if (m < 1000) return Math.round(m / 10) * 10 + " m";
-    return (m / 1000).toLocaleString("id-ID", { maximumFractionDigits: m < 10000 ? 1 : 0 }) + " km";
+  function photoHtml(o) {
+    const ph = photosOf(o), st = statusOf(o);
+    if (!ph.length) return satHtml(o) || `<div class="ph ph-none">${SHOP(st.color)}<span>Belum ada foto toko ini</span></div>`;
+    return `<div class="ph" tabindex="0" aria-label="Foto toko, geser untuk melihat lainnya">${ph.map(([l, u], i) => `<a class="ph-i" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(l)}" ${i ? 'loading="lazy"' : ""}>
+      <span>${esc(l)}${ph.length > 1 ? ` (${i + 1}/${ph.length})` : ""}</span></a>`).join("")}</div>`;
   }
-  function setLocNote(text) { $("locNote").textContent = text; }
+  function popupHtml(o) {
+    const v = visits.get(o.id);
+    return `${photoHtml(o)}<div class="pop-b"><div class="pop-title">${badge(o)}${esc(nameOf(o))}</div>
+      <div>${pill(o)}${o._dist != null ? ` <b>${fmtDist(o._dist)}</b>` : ""}</div>
+      <p>${esc([P.sub(o), [o.Kelurahan, o.Kecamatan].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</p>
+      ${v ? `<p>${esc([fmtDay(v.at), v.by].filter(Boolean).join(" oleh "))}</p>` : ""}
+      <div class="pop-a"><button class="btn" type="button" data-visit="${o._i}">Catat kunjungan</button><button class="btn btn-ghost" type="button" data-open="${o._i}">Detail</button>
+      <a class="btn btn-ghost" href="${routeUrl(o)}" target="_blank" rel="noopener">Rute</a>${phoneLinks(o)}</div></div>`;
+  }
+  // Foto baru ditampilkan setelah selesai dimuat, dengan animasi membuka dari titik toko.
+  function watchPhotos(root) {
+    root.querySelectorAll(".sat").forEach((box) => {
+      let bad = 0;
+      const imgs = [...box.querySelectorAll("img")];
+      imgs.forEach((img) => {
+        if (img.complete && img.naturalWidth) img.classList.add("ok"); else img.addEventListener("load", () => img.classList.add("ok"), { once: true });
+        img.addEventListener("error", () => { if (++bad === imgs.length) { box.className = "ph ph-none"; box.innerHTML = SHOP("#64748b") + "<span>Foto satelit tidak bisa dimuat</span>"; } }, { once: true });
+      });
+    });
+    root.querySelectorAll(".ph img, .photos img").forEach((img) => {
+      const ok = () => img.classList.add("ok");
+      if (img.complete && img.naturalWidth) ok(); else img.addEventListener("load", ok, { once: true });
+      img.addEventListener("error", () => { const s = document.createElement("em"); s.textContent = "Foto tidak bisa dimuat. Ketuk untuk membukanya."; img.replaceWith(s); }, { once: true });
+    });
+  }
+  let showing = 0;
+  function showStore(o) {
+    const at = L.latLng(o.latitude, o.longitude), turn = ++showing;
+    map.closePopup(); pings.clearLayers();
+    L.marker(at, { interactive: false, keyboard: false, icon: L.divIcon({ className: "ping", iconSize: [0, 0], html: `<i style="--c:${statusOf(o).color}"></i>` }) }).addTo(pings);
+    setTimeout(() => { if (turn === showing) pings.clearLayers(); }, 1600);
+    // Popup dibuka setelah peta sampai. Posisinya digeser ke bawah supaya kartunya muat di atas titik.
+    const z = Math.max(map.getZoom(), 17), h = map.getSize().y;
+    const to = map.unproject(map.project(at, z).subtract([0, h * 0.3]), z);
+    const open = () => { if (turn !== showing) return; L.popup({ maxWidth: 300, minWidth: Math.min(280, map.getSize().x - 60), className: "store-pop", autoPanPadding: [12, 12], offset: [0, -4] }).setLatLng(at).setContent(popupHtml(o)).openOn(map); };
+    if (calm) { map.setView(to, z, { animate: false }); open(); return; }
+    let done = false;
+    const once = () => { if (done) return; done = true; map.off("moveend", once); open(); };
+    map.flyTo(to, z, { duration: 0.7 });
+    map.on("moveend", once); setTimeout(once, 1000);
+  }
+  map.on("popupopen", (e) => watchPhotos(e.popup.getElement()));
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-open], [data-visit], [data-show]");
+    if (!b) return;
+    if (b.dataset.show) { closeModal(); setTab("map"); $("map").scrollIntoView({ block: "center" }); showStore(all[b.dataset.show]); }
+    else if (b.dataset.visit) openDetail(all[b.dataset.visit], true);
+    else openDetail(all[b.dataset.open]);
+  });
 
-  function setMe(lat, lng, acc, recenter, manual) {
-    const first = me.lat == null;
-    const moved = me.appliedAt ? distM(me.appliedAt[0], me.appliedAt[1], lat, lng) : Infinity;
-    Object.assign(me, { lat, lng, acc });
+  function renderKeys() {
+    const c = new Map(countBy(outlets.filter(matches(true)), statusKey)), cur = $("fVisit").value;
+    $("keys").innerHTML = ["Deal NOO", "CB", "Perlu follow up", "Belum mau CB", "Toko tidak potensi", "visited", "todo"].map((k) => `<button type="button" data-k="${k}" aria-pressed="${cur === k}">
+      <i class="dot" style="background:${STATUS[k].color}"></i>${STATUS[k].short} <b>${fmt.format(c.get(k) || 0)}</b></button>`).join("");
+    $("keys").classList.toggle("some", !!cur);
+  }
+  $("keys").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { $("fVisit").value = $("fVisit").value === b.dataset.k ? "" : b.dataset.k; apply(); } });
+
+  // ---------- lokasi ----------
+  const locNote = (t) => { $("locNote").textContent = t; };
+  function setMe(lat, lng, acc, center, manual) {
+    const moved = me.applied ? distM(...me.applied, lat, lng) : Infinity, was = me.lat == null;
+    Object.assign(me, { lat, lng, manual: !!manual });
     meLayer.clearLayers();
-    if (acc) L.circle([lat, lng], { radius: acc, color: "#2563eb", weight: 1, fillOpacity: 0.08 }).addTo(meLayer);
-    L.circleMarker([lat, lng], { radius: 8, weight: 3, color: "#fff", fillColor: "#2563eb", fillOpacity: 1 })
-      .bindTooltip(manual ? "Titik yang kamu pilih" : "Lokasi kamu").addTo(meLayer);
+    // Tidak interaktif, supaya titik lokasi tidak menghalangi ketukan ke toko di bawahnya.
+    if (acc) L.circle([lat, lng], { renderer, radius: acc, color: "#2563eb", weight: 1, fillOpacity: 0.08, interactive: false }).addTo(meLayer);
+    L.marker([lat, lng], { interactive: false, keyboard: false, icon: L.divIcon({ className: "me-dot", iconSize: [0, 0], html: "<i></i><i></i><b></b>" }) }).addTo(meLayer);
     $("fRadius").disabled = false;
-    setLocNote(manual ? "Memakai titik yang kamu pilih di peta."
-      : `Lokasi ditemukan${acc ? ` (akurasi ± ${fmtDist(acc)})` : ""}. Daftar diperbarui saat kamu bergerak.`);
-    // Hitung ulang hanya bila bergeser cukup jauh, supaya peta tidak digambar ulang terus-menerus.
+    locNote(manual ? "Memakai titik yang kamu tentukan." : `Lokasi ditemukan${acc ? ` (akurasi ± ${fmtDist(acc)})` : ""}. Daftar diperbarui saat kamu bergerak.`);
     if (moved > 30) {
-      outlets.forEach((o) => { o._dist = o.latitude && o.longitude ? distM(lat, lng, o.latitude, o.longitude) : null; });
-      me.appliedAt = [lat, lng];
-      if (first) { state.sort = "_dist"; state.asc = true; }
-      apply(true);
+      all.forEach((o) => { o._dist = distOf(o); });
+      me.applied = [lat, lng];
+      if (was) { state.sort = "_dist"; state.asc = true; }
+      refresh();
     }
-    if (recenter) map.setView([lat, lng], Math.max(map.getZoom(), 16));
+    if (center) map[calm ? "setView" : "flyTo"]([lat, lng], Math.max(map.getZoom(), 16));
   }
-
-  function startPick(reason) {
-    me.picking = true;
-    $("map").classList.add("picking");
-    setLocNote((reason ? reason + " " : "") + "Ketuk peta di posisi kamu untuk memakai titik itu.");
+  function stopWatch() { if (me.watch != null) navigator.geolocation.clearWatch(me.watch); me.watch = null; }
+  function startPick(why) { me.picking = true; $("map").classList.add("picking"); locNote((why ? why + " " : "") + "Ketuk peta di posisi kamu untuk memakai titik itu."); }
+  function pickAt(p) { me.picking = false; $("map").classList.remove("picking"); stopWatch(); setMe(p.lat, p.lng, null, false, true); }
+  map.on("click", (e) => { if (me.picking) pickAt(e.latlng); });
+  function locate(center, quiet) {
+    if (!navigator.geolocation) { if (!quiet) startPick("Browser ini tidak bisa membaca lokasi."); return; }
+    if (!quiet) locNote("Mencari lokasi…");
+    navigator.geolocation.getCurrentPosition((p) => {
+      me.picking = false; $("map").classList.remove("picking");
+      setMe(p.coords.latitude, p.coords.longitude, p.coords.accuracy, center);
+      if (me.watch == null) me.watch = navigator.geolocation.watchPosition((x) => setMe(x.coords.latitude, x.coords.longitude, x.coords.accuracy, false), () => {}, { enableHighAccuracy: true, maximumAge: 15000 });
+    }, (err) => { if (!quiet) startPick(err.code === 1 ? "Izin lokasi ditolak. Nyalakan izin lokasi di pengaturan browser." : "Lokasi belum ditemukan. Pastikan GPS menyala."); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
   }
-  map.on("click", (e) => {
-    if (!me.picking) return;
-    me.picking = false;
-    $("map").classList.remove("picking");
-    if (me.watch != null) { navigator.geolocation.clearWatch(me.watch); me.watch = null; }
-    setMe(e.latlng.lat, e.latlng.lng, null, false, true);
+  $("btnLocate").addEventListener("click", () => locate(true));
+  $("btnPick").addEventListener("click", () => { startPick(""); $("map").scrollIntoView({ block: "center" }); });
+  $("btnCoord").addEventListener("click", () => { const open = $("coordForm").hidden; $("coordForm").hidden = !open; $("btnCoord").setAttribute("aria-expanded", open); if (open) $("cLat").focus(); });
+  const coord = (s) => { const n = parseFloat(String(s).trim().replace(",", ".")); return isFinite(n) ? n : NaN; };
+  const okCoord = (a, b) => Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0);
+  $("coordForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const a = coord($("cLat").value), b = coord($("cLng").value);
+    if (!okCoord(a, b)) { locNote("Koordinat belum benar. Contoh: -6.2146 dan 106.8451."); return; }
+    stopWatch(); setMe(a, b, null, true, true);
   });
-
-  function locate() {
-    if (!navigator.geolocation) { startPick("Browser ini tidak bisa membaca lokasi."); return; }
-    setLocNote("Mencari lokasi…");
-    navigator.geolocation.getCurrentPosition((pos) => {
-      setMe(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, true);
-      if (me.watch == null) {
-        me.watch = navigator.geolocation.watchPosition(
-          (p) => setMe(p.coords.latitude, p.coords.longitude, p.coords.accuracy, false),
-          () => {}, { enableHighAccuracy: true, maximumAge: 15000 });
-      }
-    }, (err) => {
-      startPick(err.code === 1 ? "Izin lokasi ditolak atau tidak tersedia di halaman ini."
-        : "Lokasi belum ditemukan. Pastikan GPS menyala.");
-    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
-  }
-  $("btnLocate").addEventListener("click", locate);
-  $("btnPick").addEventListener("click", () => startPick(""));
-
-  const LocateControl = L.Control.extend({
-    options: { position: "topleft" },
-    onAdd() {
-      const b = L.DomUtil.create("button", "locate-btn");
-      b.type = "button";
-      b.title = "Lokasi saya";
-      b.setAttribute("aria-label", "Lokasi saya");
-      b.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="7" stroke="currentColor" stroke-width="2" fill="none"/></svg>';
-      L.DomEvent.disableClickPropagation(b);
-      L.DomEvent.on(b, "click", locate);
-      return b;
-    },
-  });
-  map.addControl(new LocateControl());
-
+  const Locate = L.Control.extend({ options: { position: "topleft" }, onAdd() {
+    const b = L.DomUtil.create("button", "locate-btn");
+    b.type = "button"; b.setAttribute("aria-label", "Lokasi saya"); b.title = "Lokasi saya";
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="6"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5"/></svg>';
+    L.DomEvent.disableClickPropagation(b); L.DomEvent.on(b, "click", () => locate(true));
+    return b;
+  } });
+  map.addControl(new Locate());
   function renderNearby() {
-    const list = $("nearbyList");
-    if (me.lat == null) { list.innerHTML = ""; $("nearbyMore").hidden = true; return; }
+    if (me.lat == null) { $("nearbyList").innerHTML = ""; $("nearbyMore").hidden = true; return; }
     const near = filtered.filter((o) => o._dist != null).sort((a, b) => a._dist - b._dist);
-    list.innerHTML = near.slice(0, me.shown).map((o) => {
-      return `<li class="near-item">
-        <span class="near-dist">${fmtDist(o._dist)}</span>
-        <button type="button" class="near-main" data-open="${o._i}">
-          <b>${esc(o["Store Name"] || o.name)}</b>
-          <small>${esc(o.Kelurahan)} · ${esc(o["Store Type"])} · Top seller ${esc(o["Top Seller AMDK"])}</small>
-        </button>
-        ${pill(o, true)}
-        <a class="near-route" href="https://www.google.com/maps/dir/?api=1&destination=${o.latitude},${o.longitude}" target="_blank" rel="noopener">Rute ↗</a>
-      </li>`;
-    }).join("") || '<li class="near-empty">Tidak ada outlet yang cocok dengan filter di sekitar lokasi ini.</li>';
+    $("nearbyList").innerHTML = near.slice(0, me.shown).map((o) => `<li class="near-item"><span class="near-dist">${fmtDist(o._dist)}</span>
+      <button type="button" class="near-main" data-show="${o._i}"><b>${esc(nameOf(o))}</b><small>${esc([o.Kelurahan, P.sub(o)].filter(Boolean).join(" · "))}</small></button>
+      ${pill(o, true)}<a class="near-route" href="${routeUrl(o)}" target="_blank" rel="noopener">Rute</a></li>`).join("") || '<li class="near-empty">Tidak ada outlet yang cocok dengan filter di sekitar lokasi ini.</li>';
     $("nearbyMore").hidden = near.length <= me.shown;
   }
-  $("nearbyList").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-open]");
-    if (b) openDetail(+b.dataset.open);
-  });
   $("nearbyMore").addEventListener("click", () => { me.shown += 10; renderNearby(); });
 
-  map.on("popupopen", (e) => {
-    const b = e.popup.getElement().querySelector("[data-open]");
-    if (b) b.addEventListener("click", () => openDetail(+b.dataset.open));
-  });
-
-  // ---------- table ----------
-  document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
-    const k = th.dataset.sort;
-    state.asc = state.sort === k ? !state.asc : true;
-    state.sort = k; state.page = 0;
-    renderTable();
-  }));
+  // ---------- daftar ----------
+  const state = { sort: P.sort[0], asc: P.sort[1], page: 0 };
+  const cols = P.columns.map(([l, k, t]) => ({ l, k: k || l, t }));
+  const cell = (o, c) => (typeof c.k === "function" ? c.k(o) : c.t === "money" ? (o[c.k] ? fmt.format(o[c.k]) : "–") : o[c.k]);
+  document.querySelector("#tbl thead").innerHTML = `<tr><th data-sort="_visit">Status</th><th data-sort="${P.nameCol}">Nama Toko</th>
+    ${cols.map((c) => `<th ${typeof c.k === "string" ? `data-sort="${esc(c.k)}"` : ""} class="${c.t ? "num" : ""}">${esc(c.l)}</th>`).join("")}<th>Catatan</th><th data-sort="_dist" class="num dist-col" hidden>Jarak</th></tr>`;
+  $("mSort").innerHTML = [...P.sorts, ["_dist|asc", "Jarak terdekat"], ["_visit|asc", "Belum didatangi dulu"], ["_visit|desc", "Deal NOO dulu"], ["Kecamatan|asc", "Kecamatan (A–Z)"]].map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+  function sortBy(k, asc) { state.sort = k; state.asc = asc; state.page = 0; renderTable(); }
+  document.querySelector("#tbl thead").addEventListener("click", (e) => { const k = e.target.closest("[data-sort]")?.dataset.sort; if (k) sortBy(k, state.sort === k ? !state.asc : true); });
+  $("mSort").addEventListener("change", (e) => { const [k, d] = e.target.value.split("|"); sortBy(k, d === "asc"); });
   $("prev").addEventListener("click", () => { state.page--; renderTable(); });
-  $("mSort").addEventListener("change", () => {
-    const [k, dir] = $("mSort").value.split("|");
-    state.sort = k; state.asc = dir === "asc"; state.page = 0;
-    renderTable();
-  });
   $("next").addEventListener("click", () => { state.page++; renderTable(); });
-
   function renderTable() {
     const k = state.sort, dir = state.asc ? 1 : -1;
-    const rows = [...filtered].sort((a, b) => {
-      if (k === "Daily Revenue Average") return (a._rev - b._rev) * dir;
-      if (k === "_visit") return (statusOf(a).rank - statusOf(b).rank) * dir;
-      if (k === "_dist") return ((a._dist ?? Infinity) - (b._dist ?? Infinity)) * dir;
-      return String(a[k]).localeCompare(String(b[k]), "id") * dir;
-    });
+    const rows = [...filtered].sort((a, b) => dir * (k === "_visit" ? statusOf(a).rank - statusOf(b).rank : k === "_dist" ? (a._dist ?? 1e12) - (b._dist ?? 1e12)
+      : typeof a[k] === "number" && typeof b[k] === "number" ? a[k] - b[k] : byId(a[k] ?? "", b[k] ?? "")));
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     state.page = Math.min(Math.max(0, state.page), pages - 1);
-    const slice = rows.slice(state.page * PAGE, state.page * PAGE + PAGE);
-    document.querySelector("#tbl tbody").innerHTML = slice.map((o) => {
-      const v = visits.get(o.id);
-      const noteText = [reasonsOf(o).join(", "), v?.note].filter(Boolean).join(" · ");
-      return `<tr data-i="${o._i}">
-      <td class="c-status">${pill(o, true)}</td>
-      <td class="c-name">${esc(o["Store Name"] || o.name)}</td><td class="c-owner">${esc(o["Store Owner"])}</td><td class="c-type">${esc(o["Store Type"])}</td>
-      <td class="c-kec">${esc(o.Kecamatan)}</td><td class="c-kel" data-kec="${esc(o.Kecamatan)}">${esc(o.Kelurahan)}</td><td class="c-top">${esc(o["Top Seller AMDK"])}</td>
-      <td class="num c-rev">${o._rev ? fmt.format(o._rev) : "–"}</td>
-      <td class="note-cell c-note" title="${esc(noteText)}">${esc(noteText)}</td>
-      <td class="num dist-col c-dist"${me.lat == null ? " hidden" : ""}>${o._dist != null ? fmtDist(o._dist) : ""}</td></tr>`;
-    }).join("") ||
-      '<tr><td colspan="10">Tidak ada outlet yang cocok dengan filter.</td></tr>';
-    document.querySelectorAll("th[data-sort]").forEach((th) => {
-      th.classList.toggle("sorted", th.dataset.sort === k);
-      th.classList.toggle("asc", th.dataset.sort === k && state.asc);
-    });
-    document.querySelectorAll("th.dist-col").forEach((th) => { th.hidden = me.lat == null; });
-    const ms = $("mSort"), want = `${k}|${state.asc ? "asc" : "desc"}`;
-    if ([...ms.options].some((op) => op.value === want)) ms.value = want;
-    $("pageInfo").textContent = `Halaman ${state.page + 1} dari ${pages} · ${fmt.format(rows.length)} outlet`;
-    $("prev").disabled = state.page === 0;
-    $("next").disabled = state.page >= pages - 1;
-  }
-  document.querySelector("#tbl tbody").addEventListener("click", (e) => {
-    const tr = e.target.closest("tr[data-i]");
-    if (tr) openDetail(+tr.dataset.i);
-  });
-
-  // ---------- summary ----------
-  function barCard(title, entries, limit = 12) {
-    const top = entries.slice(0, limit);
-    const max = top.length ? top[0][1] : 1;
-    return `<div class="card"><h3>${title}</h3>${top.map(([k, v]) => `<div class="bar-row">
-      <span class="name" title="${esc(k)}">${esc(k)}</span>
-      <div class="bar-track"><div class="bar-fill" style="width:${(v / max) * 100}%"></div></div>
-      <span class="count">${fmt.format(v)}</span></div>`).join("") || "<p>Tidak ada data.</p>"}</div>`;
-  }
-  // Nama petugas: di Google Sheet sudah berupa nama; di claude.ai berupa id yang perlu diterjemahkan.
-  const nameCache = {};
-  const namesPending = new Set();
-  function personName(id) {
-    if (!id) return "Tidak diisi";
-    if (store.mode !== "shared") return id;
-    if (id in nameCache) return nameCache[id] || "Tanpa nama";
-    if (!namesPending.has(id)) {
-      namesPending.add(id);
-      names([id]).then((m) => {
-        nameCache[id] = m[id] || "";
-        if (activeTab === "summary") renderSummary();
-      });
-    }
-    return "Memuat nama…";
+    document.querySelector("#tbl tbody").innerHTML = rows.slice(state.page * PAGE, (state.page + 1) * PAGE).map((o) => {
+      const v = visits.get(o.id), note = [reasonsOf(o).join(", "), v?.note].filter(Boolean).join(" · ");
+      return `<tr data-open="${o._i}"><td class="c-status">${pill(o, true)}</td><td class="c-name">${badge(o)}${esc(nameOf(o))}</td>
+        ${cols.map((c) => `<td class="${c.t ? "num" : ""}${c.k === "Kelurahan" ? " c-kel" : ""}" data-kec="${esc(o.Kecamatan)}">${esc(cell(o, c))}</td>`).join("")}
+        <td class="note-cell c-note" title="${esc(note)}">${esc(note)}</td><td class="num dist-col c-dist"${me.lat == null ? " hidden" : ""}>${o._dist != null ? fmtDist(o._dist) : ""}</td></tr>`;
+    }).join("") || `<tr><td colspan="${cols.length + 4}">Tidak ada outlet yang cocok dengan filter.</td></tr>`;
+    document.querySelectorAll("#tbl th[data-sort]").forEach((th) => { th.classList.toggle("sorted", th.dataset.sort === k); th.classList.toggle("asc", state.asc); });
+    document.querySelector("#tbl th.dist-col").hidden = me.lat == null;
+    const want = `${k}|${state.asc ? "asc" : "desc"}`;
+    if ([...$("mSort").options].some((x) => x.value === want)) $("mSort").value = want;
+    $("pageInfo").textContent = `Halaman ${state.page + 1} dari ${pages}, ${fmt.format(rows.length)} outlet`;
+    $("prev").disabled = !state.page; $("next").disabled = state.page >= pages - 1;
+    const hid = all.filter((o) => o._hidden).length, loc = localOnly();
+    $("btnHidden").hidden = !hid; $("btnHidden").textContent = `Disembunyikan (${hid})`;
+    $("localNote").hidden = !loc.length;
+    if (loc.length) $("localNote").innerHTML = `${fmt.format(loc.length)} outlet tambahan dari web AHS lama hanya ada di HP ini. ${S.ver >= 3 ? '<button class="btn" type="button" id="btnShare">Bagikan ke tim</button>' : "Bisa dibagikan ke tim setelah skrip Google Sheet diperbarui."}`;
   }
 
-  function renderSummary() {
-    summaryDirty = false;
-    const revBand = (o) => {
-      const r = o._rev;
-      if (!r) return "Tidak diisi";
-      if (r < 500000) return "< 500 rb";
-      if (r < 1000000) return "500 rb – 1 jt";
-      if (r < 2000000) return "1 – 2 jt";
-      if (r < 5000000) return "2 – 5 jt";
-      return "≥ 5 jt";
-    };
-    $("charts").innerHTML = [
-      barCard("Hasil kunjungan", countBy(filtered, (o) => statusOf(o).label)),
-      ...Object.keys(REASONS).map((res) => barCard(`Alasan ${lowerFirst(res)}`,
-        countBy(filtered.filter((o) => statusKey(o) === res), (o) => reasonsOf(o).map((x) => (x.startsWith(OTHER) ? OTHER : x))))),
-      barCard("Kunjungan per petugas", countBy(filtered.filter(isVisited), (o) => personName(visits.get(o.id)?.by)), 20),
-      barCard("Deal NOO per Kecamatan", countBy(filtered.filter((o) => statusKey(o) === "Deal NOO"), (o) => o.Kecamatan), 15),
-      barCard("Belum mau CB per Kecamatan", countBy(filtered.filter((o) => statusKey(o) === "Belum mau CB"), (o) => o.Kecamatan), 15),
-      barCard("Toko tidak potensi per Kecamatan", countBy(filtered.filter((o) => statusKey(o) === "Toko tidak potensi"), (o) => o.Kecamatan), 15),
-      barCard("Perlu follow up per Kecamatan", countBy(filtered.filter((o) => statusKey(o) === "Perlu follow up"), (o) => o.Kecamatan), 15),
-      barCard("Sudah didatangi per Kecamatan", countBy(filtered.filter(isVisited), (o) => o.Kecamatan), 15),
-      barCard("Outlet per Kecamatan", countBy(filtered, (o) => o.Kecamatan), 15),
-      barCard("Brand AMDK yang tersedia", countBy(filtered, (o) => o._brands)),
-      barCard("Top Seller AMDK", countBy(filtered, (o) => o["Top Seller AMDK"])),
-      barCard("Sumber pembelian Aqua", countBy(filtered, (o) => o["AQUA Source Of Purchase Type"])),
-      barCard("Rentang omzet harian", countBy(filtered, revBand)),
-      barCard("Tipe toko", countBy(filtered, (o) => o["Store Type"])),
-      barCard("Akses jalan", countBy(filtered, (o) => o["Store Access Type"])),
-      barCard("POI terdekat", countBy(filtered, (o) => o["Nearest POI"])),
-      barCard("Komunitas retail", countBy(filtered, (o) => o["Retail Community"] || "Tidak diisi")),
-      barCard("Top 3 kategori yang dijual", countBy(filtered, (o) => splitList(o["Top 3 Category Carry"]))),
-    ].join("");
+  // ---------- riwayat ----------
+  let logShown = PAGE;
+  const visitRow = (o, v) => `<button type="button" class="log-i" data-open="${o._i}"><span class="log-h"><b>${badge(o)}${esc(nameOf(o))}</b>${pillOf(STATUS[v.result] || (v.visited ? STATUS.visited : STATUS.todo), true)}</span>
+    <small>${esc([fmtDate(v.at), v.by, o.Kecamatan, v.dist !== "" && v.dist != null ? fmtDist(+v.dist) + " dari toko" : ""].filter(Boolean).join(" · "))}</small>
+    ${v.reasons.length || v.note ? `<span class="log-n">${esc([v.reasons.join(", "), v.note].filter(Boolean).join(" · "))}</span>` : ""}
+    ${v.followUp ? `<small class="fu">Follow up ${fmtDay(v.followUp)}</small>` : ""}${v.pending ? '<small class="wait">Belum terkirim, dikirim otomatis saat ada sinyal</small>' : ""}</button>`;
+  function renderHistory() {
+    const words = $("hSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const l = filtered.flatMap((o) => (hist.get(o.id) || []).map((v) => ({ o, v })))
+      .filter(({ o, v }) => { const s = `${nameOf(o)} ${v.by} ${v.note} ${v.reasons.join(" ")} ${v.result}`.toLowerCase(); return words.every((w) => s.includes(w)); })
+      .sort((a, b) => String(b.v.at).localeCompare(String(a.v.at)));
+    $("hNote").textContent = `${fmt.format(l.length)} kunjungan, mengikuti filter yang aktif.` + (canNew() ? "" : " Untuk sekarang hanya kunjungan terakhir tiap toko; riwayat lengkap mulai tercatat setelah skrip Google Sheet diperbarui.");
+    $("hList").innerHTML = l.slice(0, logShown).map(({ o, v }) => visitRow(o, v)).join("") || '<p class="empty">Belum ada kunjungan yang cocok.</p>';
+    $("hMore").hidden = l.length <= logShown;
   }
+  let hTyping;
+  $("hSearch").addEventListener("input", () => { clearTimeout(hTyping); hTyping = setTimeout(() => { logShown = PAGE; renderHistory(); }, 200); });
+  $("hMore").addEventListener("click", () => { logShown += PAGE; renderHistory(); });
 
-  const MON_AREA = "Kecamatan", MON_AREA_LABEL = "Kecamatan";
   // ---------- monitoring ----------
-  // Hanya membaca data kunjungan yang sudah dimuat; tab ini tidak menyimpan atau mengubah apa pun.
-  const NOT_FOUND_REASONS = ["Pemilik tidak ada", "Toko sedang tutup"];
-  const MON_BUCKETS = [
-    ["noo", "Deal NOO"], ["cb", "CB"], ["notfound", "Tidak ketemu"], ["fu", "Follow up lainnya"],
-    ["nocb", "Belum mau CB"], ["np", "Tidak potensi"], ["none", "Belum ada hasil"],
-  ];
+  // Hanya membaca kunjungan; tidak menyimpan atau mengubah apa pun.
+  const BUCKETS = [["noo", "Deal NOO", "#16a34a"], ["cb", "CB", "#16a34a"], ["notfound", "Tidak ketemu", "#7c3aed"], ["fu", "Follow up lainnya", "#eab308"], ["nocb", "Belum mau CB", "#dc2626"],
+    ...(P.closed ? [["tutup", "Toko tutup", "#475569"]] : []), ["np", "Tidak potensi", "#db2777"], ["none", "Belum ada hasil", "#94a3b8"]];
   // Setiap kunjungan masuk tepat satu kelompok, jadi jumlah semua kelompok = jumlah kunjungan.
-  function monBucket(o) {
+  function bucket(o) {
     const k = statusKey(o), rs = reasonsOf(o);
     if (k === "Deal NOO") return "noo";
     if (k === "CB") return "cb";
-    if ((k === "Perlu follow up" && rs.some((x) => NOT_FOUND_REASONS.includes(x))) || rs.some((x) => /tidak ketemu/i.test(x))) return "notfound";
-    if (k === "Perlu follow up") return "fu";
-    if (k === "Belum mau CB") return "nocb";
-    if (k === "Toko tidak potensi") return "np";
-    return "none";
+    if (P.closed?.(rs)) return "tutup";
+    if (rs.some((x) => /tidak ketemu|^pemilik tidak ada/i.test(x)) || (k === "Perlu follow up" && rs.includes("Toko sedang tutup"))) return "notfound";
+    return { "Perlu follow up": "fu", "Belum mau CB": "nocb", "Toko tidak potensi": "np" }[k] || "none";
   }
-  // Tanggal lokal YYYY-MM-DD, supaya kunjungan malam hari tidak pindah ke hari berikutnya.
-  function dayKey(iso) {
-    const d = new Date(iso);
-    return isNaN(d) ? "" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  }
-  const pctOf2 = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "–");
-  function tally(list) {
-    const t = { total: list.length };
-    MON_BUCKETS.forEach(([k]) => { t[k] = 0; });
-    list.forEach((o) => { t[monBucket(o)]++; });
-    return t;
-  }
-  function monTable(head, rows) {
-    return `<table class="mon-table"><thead><tr>${head.map(([h, cls]) => `<th class="${cls || ""}">${h}</th>`).join("")}</tr></thead>
-      <tbody>${rows.join("") || `<tr><td colspan="${head.length}">Belum ada kunjungan untuk filter ini.</td></tr>`}</tbody></table>`;
-  }
-  const bucketCells = (t) => MON_BUCKETS.map(([k]) => `<td class="num${k === "noo" || k === "cb" ? " good" : ""}">${t[k] ? fmt.format(t[k]) : "–"}</td>`).join("");
-
+  const mon = { kota: "", kec: "", kel: "", bucket: "" };
+  const tally = (l) => { const t = { total: l.length }; BUCKETS.forEach(([k]) => { t[k] = 0; }); l.forEach((o) => { t[bucket(o)]++; }); return t; };
+  const table = (head, rows) => `<table class="mon-table"><thead><tr>${head.map(([h, c]) => `<th class="${c || ""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("") || `<tr><td colspan="${head.length}">Belum ada kunjungan untuk filter ini.</td></tr>`}</tbody></table>`;
+  const cells = (t) => `<td class="num"><b>${fmt.format(t.total)}</b></td>` + BUCKETS.map(([k]) => `<td class="num${k === "noo" || k === "cb" ? " good" : ""}">${t[k] ? fmt.format(t[k]) : "–"}</td>`).join("") + `<td class="num">${pct(t.noo + t.cb, t.total)}</td>`;
   function renderMonitoring() {
-    monitorDirty = false;
-    const confirmedOnly = $("monConfirmed").checked;
-    const done = filtered.filter((o) => isVisited(o) && !(confirmedOnly && visits.get(o.id)?.inferred));
-    const inferred = filtered.filter((o) => isVisited(o) && visits.get(o.id)?.inferred).length;
-    const all = tally(done);
-    const ok = all.noo + all.cb;
+    const only = $("monConfirmed").checked;
+    const scope = filtered.filter((o) => (!mon.kota || o.Kota === mon.kota) && (!mon.kec || o._kec === mon.kec) && (!mon.kel || o.Kelurahan === mon.kel));
+    const seen = scope.filter(isVisited), done = seen.filter((o) => !(only && visits.get(o.id).inferred)), inf = seen.filter((o) => visits.get(o.id).inferred).length;
+    const t = tally(done), ok = t.noo + t.cb;
+    $("monCrumb").innerHTML = [["", "Semua wilayah"], ["kota", mon.kota], ["kec", mon.kec], ["kel", mon.kel]].filter(([, l]) => l).map(([k, l], i, a) => (i < a.length - 1 ? `<button type="button" class="link" data-up="${k}">${esc(l)}</button>` : `<b>${esc(l)}</b>`)).join("<span>›</span>");
+    $("monNote").textContent = `Mengikuti filter yang aktif: ${fmt.format(scope.length)} outlet, ${fmt.format(seen.length)} sudah didatangi (${pct(seen.length, scope.length)}).` +
+      (inf ? (only ? ` ${fmt.format(inf)} hasil dari catatan tidak dihitung.` : ` Termasuk ${fmt.format(inf)} hasil yang diperkirakan dari catatan (belum dikonfirmasi petugas).`) : "");
+    $("monTitle").textContent = `${fmt.format(ok)} kunjungan berhasil dari ${fmt.format(done.length)}`;
+    $("monStack").innerHTML = BUCKETS.filter(([k]) => t[k]).map(([k, , c], i) => `<i style="width:${(t[k] / done.length) * 100}%;background:${c};animation-delay:${i * 0.08}s"></i>`).join("");
+    $("monKpis").innerHTML = BUCKETS.map(([k, l, c]) => `<button type="button" data-b="${k}" aria-expanded="${mon.bucket === k}" ${t[k] ? "" : "disabled"}><b>${fmt.format(t[k])}</b><span><i class="dot" style="background:${c}"></i>${l}</span><small>${pct(t[k], done.length)} dari kunjungan</small></button>`).join("");
+    const newest = (a, b) => String(visits.get(b.id).at).localeCompare(String(visits.get(a.id).at));
+    const inB = mon.bucket ? done.filter((o) => bucket(o) === mon.bucket).sort(newest) : [];
+    $("monList").innerHTML = inB.slice(0, 60).map((o) => visitRow(o, visits.get(o.id))).join("") + (inB.length > 60 ? `<p class="empty">60 terbaru dari ${fmt.format(inB.length)}. Persempit dengan filter untuk melihat yang lain.</p>` : "");
 
-    $("monNote").textContent = `Mengikuti filter yang aktif (${fmt.format(filtered.length)} outlet). ` +
-      (inferred ? (confirmedOnly ? `${fmt.format(inferred)} hasil dari catatan tidak dihitung.`
-        : `Termasuk ${fmt.format(inferred)} hasil yang diisi otomatis dari catatan (belum dikonfirmasi petugas).`) : "");
+    const today = dayKey(new Date());
+    const fu = scope.filter((o) => { const v = visits.get(o.id); return v?.followUp && (v.result === "Perlu follow up" || !v.result); }).sort((a, b) => byId(visits.get(a.id).followUp, visits.get(b.id).followUp));
+    const due = fu.filter((o) => visits.get(o.id).followUp <= today).length;
+    $("monFollow").innerHTML = (fu.length ? `<p class="mon-note">${fmt.format(due)} sudah waktunya, ${fmt.format(fu.length - due)} terjadwal.</p>` : "") + (fu.slice(0, 30).map((o) => visitRow(o, visits.get(o.id))).join("") || '<p class="empty">Belum ada tanggal follow up yang diisi.</p>');
+    const now = scope.flatMap((o) => (hist.get(o.id) || []).filter((v) => v.visited && dayKey(v.at) === today).map((v) => ({ o, v }))).sort((a, b) => String(b.v.at).localeCompare(String(a.v.at)));
+    $("monTodayTitle").textContent = `Kunjungan hari ini: ${fmt.format(now.length)}`;
+    $("monToday").innerHTML = now.slice(0, 60).map(({ o, v }) => visitRow(o, v)).join("") || '<p class="empty">Belum ada kunjungan hari ini.</p>';
 
-    $("monKpis").innerHTML = [
-      ["Target outlet", fmt.format(filtered.length), ""],
-      ["Sudah didatangi", fmt.format(all.total), `${pctOf2(all.total, filtered.length)} dari target`],
-      ["Berhasil (NOO + CB)", fmt.format(ok), `${pctOf2(ok, all.total)} dari kunjungan`],
-      ...MON_BUCKETS.map(([k, l]) => [l, fmt.format(all[k]), `${pctOf2(all[k], all.total)} dari kunjungan`]),
-    ].map(([l, v, h]) => `<div class="kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`).join("");
-
-    const head = [["Kunjungan", "num"], ...MON_BUCKETS.map(([, l]) => [l, "num"]), ["% berhasil", "num"]];
-
-    // Per petugas. Nama yang sama dengan huruf besar/kecil atau spasi berbeda digabung (hanya di tampilan ini),
-    // ditampilkan dengan ejaan yang paling sering dipakai.
-    const people = new Map();
-    done.forEach((o) => {
-      const v = visits.get(o.id);
-      const name = personName(v?.by);
-      const key = name.trim().replace(/\s+/g, " ").toLowerCase();
-      if (!people.has(key)) people.set(key, { list: [], last: "", spell: new Map() });
-      const p = people.get(key);
-      p.list.push(o);
-      p.spell.set(name.trim(), (p.spell.get(name.trim()) || 0) + 1);
-      if ((v?.visitedAt || "") > p.last) p.last = v.visitedAt;
-    });
-    $("monPeople").innerHTML = monTable([["Petugas"], ...head, ["Kunjungan terakhir"]],
-      [...people.values()].map((p) => [[...p.spell].sort((a, b) => b[1] - a[1])[0][0], tally(p.list), p.last])
-        .sort((a, b) => b[1].total - a[1].total)
-        .map(([name, t, last]) => `<tr><td>${esc(name)}</td><td class="num"><b>${fmt.format(t.total)}</b></td>${bucketCells(t)}
-          <td class="num">${pctOf2(t.noo + t.cb, t.total)}</td><td>${esc(fmtDate(last))}</td></tr>`));
-
-    // Per wilayah
-    const area = new Map();
-    filtered.forEach((o) => {
-      const key = o[MON_AREA] || "Tidak diisi";
-      if (!area.has(key)) area.set(key, { target: 0, list: [] });
-      area.get(key).target++;
-    });
-    done.forEach((o) => area.get(o[MON_AREA] || "Tidak diisi").list.push(o));
-    $("monArea").innerHTML = monTable([[MON_AREA_LABEL], ["Target", "num"], ["% didatangi", "num"], ...head],
-      [...area.entries()].map(([name, a]) => [name, a.target, tally(a.list)])
-        .sort((a, b) => b[2].total - a[2].total || b[1] - a[1])
-        .map(([name, target, t]) => `<tr><td>${esc(name)}</td><td class="num">${fmt.format(target)}</td>
-          <td class="num">${pctOf2(t.total, target)}</td><td class="num"><b>${fmt.format(t.total)}</b></td>${bucketCells(t)}
-          <td class="num">${pctOf2(t.noo + t.cb, t.total)}</td></tr>`));
-
-    // Tren harian: 14 hari sampai tanggal kunjungan terakhir
-    const perDay = new Map();
-    done.forEach((o) => {
-      const d = dayKey(visits.get(o.id)?.visitedAt);
-      if (!d) return;
-      if (!perDay.has(d)) perDay.set(d, { total: 0, ok: 0 });
-      const x = perDay.get(d);
-      x.total++;
-      if (["noo", "cb"].includes(monBucket(o))) x.ok++;
-    });
-    const lastDay = [...perDay.keys()].sort().pop();
-    const days = [];
-    if (lastDay) {
-      const end = new Date(lastDay + "T12:00:00");
-      for (let i = 13; i >= 0; i--) {
-        const d = new Date(end); d.setDate(end.getDate() - i);
-        days.push(dayKey(d.toISOString()));
-      }
+    // Progres wilayah: kota › kecamatan › kelurahan › daftar toko yang belum didatangi
+    const lvl = !mon.kota ? ["Kota", "Kota", "kota"] : !mon.kec ? ["_kec", "Kecamatan", "kec"] : ["Kelurahan", "Kelurahan", "kel"];
+    $("monSort").hidden = !!mon.kel;
+    if (mon.kel) {
+      const left = scope.filter((o) => !isVisited(o));
+      $("monProgTitle").textContent = `Belum didatangi di ${mon.kel}: ${fmt.format(left.length)}`;
+      $("monProg").innerHTML = `<div class="log">${left.map((o) => `<button type="button" class="log-i" data-show="${o._i}"><b>${badge(o)}${esc(nameOf(o))}</b><small>${esc(P.sub(o))}</small></button>`).join("") || '<p class="empty">Semua toko di kelurahan ini sudah didatangi.</p>'}</div>`;
+    } else {
+      const g = new Map();
+      scope.forEach((o) => { const k = o[lvl[0]] || "", x = g.get(k) || g.set(k, { n: 0, d: 0 }).get(k); x.n++; if (isVisited(o)) x.d++; });
+      const s = $("monSort").value;
+      $("monProgTitle").textContent = `Progres per ${lvl[1].toLowerCase()}`;
+      $("monProg").innerHTML = table([[lvl[1]], ["Outlet", "num"], ["Sudah", "num"], ["Belum", "num"], ["Didatangi"]], [...g].sort((a, b) => (s === "nama" ? byId(a[0], b[0]) : s === "pct" ? a[1].d / a[1].n - b[1].d / b[1].n || b[1].n - a[1].n : b[1].n - b[1].d - a[1].n + a[1].d))
+        .map(([k, x]) => `<tr><td>${k ? `<button type="button" class="link" data-in="${lvl[2]}" data-v="${esc(k)}">${esc(k)} ›</button>` : "Tidak diisi"}</td><td class="num">${fmt.format(x.n)}</td><td class="num">${fmt.format(x.d)}</td><td class="num">${fmt.format(x.n - x.d)}</td>
+          <td><div class="meter"><div><i style="width:${(x.d / x.n) * 100}%"></i></div>${pct(x.d, x.n)}</div></td></tr>`));
     }
-    const max = Math.max(1, ...days.map((d) => perDay.get(d)?.total || 0));
-    $("monTrend").innerHTML = days.length ? days.map((d) => {
-      const x = perDay.get(d) || { total: 0, ok: 0 };
-      const label = new Date(d + "T12:00:00").toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short" });
-      return `<div class="bar-row trend-row"><span class="name">${label}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${(x.total / max) * 100}%"></div><div class="bar-fill bar-ok" style="width:${(x.ok / max) * 100}%"></div></div>
-        <span class="count">${fmt.format(x.total)}${x.ok ? ` · ${fmt.format(x.ok)} ✓` : ""}</span></div>`;
-    }).join("") + `<p class="mon-legend"><i class="dot" style="background:var(--bar)"></i> kunjungan <i class="dot dot-noo"></i> berhasil (NOO + CB)</p>`
-      : "<p>Belum ada kunjungan untuk filter ini.</p>";
+
+    const head = [["Kunjungan", "num"], ...BUCKETS.map(([, l]) => [l, "num"]), ["% berhasil", "num"]];
+    // Nama yang sama dengan huruf besar/kecil atau spasi berbeda digabung (hanya di tampilan ini).
+    const ppl = new Map();
+    done.forEach((o) => {
+      const v = visits.get(o.id), name = String(v.by || "Tidak diisi").trim().replace(/\s+/g, " "), k = name.toLowerCase();
+      const p = ppl.get(k) || ppl.set(k, { l: [], last: "", names: [] }).get(k);
+      p.l.push(o); p.names.push(name); if (String(v.at) > p.last) p.last = v.at;
+    });
+    $("monPeople").innerHTML = table([["Petugas"], ...head, ["Kunjungan terakhir"]], [...ppl.values()].sort((a, b) => b.l.length - a.l.length).map((p) => `<tr><td>${esc(countBy(p.names, (x) => x)[0][0])}</td>${cells(tally(p.l))}<td>${esc(fmtDate(p.last))}</td></tr>`));
+    const ar = new Map(), aKey = (o) => o[P.monArea] || "Tidak diisi";
+    scope.forEach((o) => { const x = ar.get(aKey(o)) || ar.set(aKey(o), { n: 0, l: [] }).get(aKey(o)); x.n++; });
+    done.forEach((o) => ar.get(aKey(o)).l.push(o));
+    $("monAreaTitle").textContent = "Hasil per " + (P.monArea === "RSM" ? "RSM" : P.monArea.toLowerCase());
+    $("monArea").innerHTML = table([[P.monArea], ["Target", "num"], ["% didatangi", "num"], ...head], [...ar].sort((a, b) => b[1].l.length - a[1].l.length || b[1].n - a[1].n)
+      .map(([k, x]) => `<tr><td>${esc(k)}</td><td class="num">${fmt.format(x.n)}</td><td class="num">${pct(x.l.length, x.n)}</td>${cells(tally(x.l))}</tr>`));
+
+    // 14 hari sampai tanggal kunjungan terakhir
+    const per = new Map();
+    done.forEach((o) => { const d = dayKey(visits.get(o.id).at); if (d) { const x = per.get(d) || per.set(d, [0, 0]).get(d); x[0]++; if (["noo", "cb"].includes(bucket(o))) x[1]++; } });
+    const last = [...per.keys()].sort().pop(), days = last ? Array.from({ length: 14 }, (_, i) => { const d = new Date(last + "T12:00:00"); d.setDate(d.getDate() - 13 + i); return dayKey(d); }) : [];
+    const max = Math.max(1, ...days.map((d) => per.get(d)?.[0] || 0));
+    $("monTrend").innerHTML = days.map((d, i) => { const [n, g] = per.get(d) || [0, 0]; return `<div><span>${n || ""}</span><i style="height:${(n / max) * 80}%;animation-delay:${i * 0.04}s"><u style="height:${n ? (g / n) * 100 : 0}%"></u></i><em>${new Date(d + "T12:00:00").toLocaleDateString("id-ID", { day: "numeric", month: "short" })}</em></div>`; }).join("") || '<p class="empty">Belum ada kunjungan untuk filter ini.</p>';
   }
   $("monConfirmed").addEventListener("change", renderMonitoring);
+  $("monSort").addEventListener("change", renderMonitoring);
+  $("tab-monitor").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-b], [data-in], [data-up]");
+    if (!b) return;
+    if (b.dataset.b) mon.bucket = mon.bucket === b.dataset.b ? "" : b.dataset.b;
+    else if (b.dataset.in) mon[b.dataset.in] = b.dataset.v;
+    else { const o = ["kota", "kec", "kel"]; o.slice(o.indexOf(b.dataset.up) + 1).forEach((k) => { mon[k] = ""; }); }
+    renderMonitoring();
+    if (!b.dataset.b) $("monCrumb").scrollIntoView({ block: "center" });
+  });
 
-  // ---------- detail ----------
-  function kv(pairs) {
-    const rows = pairs.filter(([, v]) => v !== "" && v != null);
-    return rows.length ? `<dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
+  // ---------- ringkasan ----------
+  function barCard(title, l, limit = 12) {
+    const top = l.slice(0, limit), max = top[0]?.[1] || 1;
+    return `<div class="card"><h3>${esc(title)}</h3>${top.map(([k, v], i) => `<div class="bar-row"><span class="name" title="${esc(k)}">${esc(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${(v / max) * 100}%;animation-delay:${i * 0.03}s"></div></div><span class="count">${fmt.format(v)}</span></div>`).join("") || '<p class="empty">Tidak ada data.</p>'}</div>`;
   }
-  function section(title, body) { return body ? `<div class="detail-section"><h3>${title}</h3>${body}</div>` : ""; }
-
-  function visitSection(o) {
-    const v = visits.get(o.id);
-    const locked = store.mode === "pending" || !store.canWrite || store.needKey;
-    // Google Sheet dengan skrip lama belum punya kolom hasil kunjungan.
-    const noResult = store.mode === "api" && store.apiVersion < 2;
-    const res = v?.result || "";
-    const reasons = v?.reasons || [];
-    const dis = locked || noResult ? "disabled" : "";
-    // Satu kotak alasan per hasil; hanya kotak milik hasil terpilih yang tampil.
-    const reasonBox = (rs) => {
-      const cls = STATUS[rs].cls;
-      const mine = res === rs ? reasons : [];
-      const other = mine.find((x) => x.startsWith(OTHER));
-      const otherText = other ? other.replace(/^Lainnya:?\s*/, "") : "";
-      return `<fieldset class="field reason-field" data-result="${esc(rs)}" ${res === rs ? "" : "hidden"}>
-        <legend>Alasan ${esc(lowerFirst(rs))} <small>(boleh lebih dari satu)</small></legend>
-        ${[...REASONS[rs], OTHER].map((x) => `<label class="check reason-opt">
-          <input type="checkbox" name="visitReason-${cls}" value="${esc(x)}" ${(x === OTHER ? !!other : mine.includes(x)) ? "checked" : ""} ${dis}> ${esc(x)}</label>`).join("")}
-        <input type="text" class="reason-other" placeholder="Tulis alasan lainnya" value="${esc(otherText)}" ${other ? "" : "hidden"} ${dis}>
-      </fieldset>`;
-    };
-    return `<div class="detail-section visit-box">
-      <h3>Kunjungan</h3>
-      <label class="check"><input type="checkbox" id="visitDone" ${v?.visited || res ? "checked" : ""} ${locked ? "disabled" : ""}> Sudah didatangi</label>
-      <fieldset class="field result-field">
-        <legend>Hasil kunjungan <small>(ketuk lagi untuk membatalkan)</small></legend>
-        ${v?.inferred ? `<p class="note-inferred">Hasil ini diisi otomatis dari catatan petugas. Periksa, lalu klik Simpan untuk menyimpannya ke Google Sheet.</p>` : ""}
-        ${noResult ? `<p class="warn">Hasil kunjungan belum bisa disimpan karena skrip Google Sheet masih versi lama. Minta admin memperbarui Apps Script (lihat README).</p>` : ""}
-        <div class="seg" role="radiogroup">
-          ${RESULTS.map((x) => `<label class="seg-opt seg-${STATUS[x].cls}">
-            <input type="radio" name="visitResult" value="${esc(x)}" ${res === x ? "checked" : ""} ${dis}>
-            <span>${x}</span></label>`).join("")}
-        </div>
-      </fieldset>
-      ${Object.keys(REASONS).map(reasonBox).join("")}
-      <label class="field"><span>Catatan</span>
-        <textarea id="visitNote" rows="3" placeholder="mis. pemilik tertarik, minta dihubungi minggu depan" ${locked ? "disabled" : ""}>${esc(v?.note)}</textarea>
-      </label>
-      ${store.mode === "api" ? `<label class="field"><span>Nama kamu</span>
-        <input type="text" id="visitBy" value="${esc(lsGet(NAME_LS))}" placeholder="mis. Dimas" ${locked ? "disabled" : ""}>
-      </label>` : ""}
-      <div class="visit-actions">
-        <button class="btn" id="visitSave" ${locked ? "disabled" : ""}>Simpan</button>
-        <span class="visit-meta" id="visitMeta"></span>
-      </div>
-    </div>`;
+  function renderSummary() {
+    const n = filtered.length, done = filtered.filter(isVisited), c = (k) => done.filter((o) => statusKey(o) === k), kec = (o) => o._kec;
+    $("kpis").innerHTML = [["Jumlah outlet", n, `dari ${fmt.format(outlets.length)} total`], ["Sudah didatangi", done.length, `${pct(done.length, n)}, ${fmt.format(n - done.length)} belum`],
+      ...RESULTS.map((r) => [r, c(r).length, pct(c(r).length, done.length) + " dari yang didatangi"]), ["Kecamatan", new Set(filtered.map(kec)).size, `${fmt.format(new Set(filtered.map((o) => o.Kelurahan)).size)} kelurahan`], ...P.kpis(filtered, H)]
+      .map(([l, v, h]) => `<div class="kpi"><span>${esc(l)}</span><b>${esc(typeof v === "number" ? fmt.format(v) : v)}</b><small>${esc(h)}</small></div>`).join("");
+    $("charts").innerHTML = [["Hasil kunjungan", countBy(filtered, (o) => statusOf(o).label)],
+      ...Object.keys(P.reasons).map((r) => ["Alasan " + lowerFirst(r), countBy(c(r), (o) => reasonsOf(o).map((x) => (x.startsWith(OTHER) ? OTHER : x)))]),
+      ["Kunjungan per petugas", countBy(done, (o) => visits.get(o.id).by || "Tidak diisi"), 20], ["Sudah didatangi per kecamatan", countBy(done, kec), 15],
+      ...RESULTS.map((r) => [`${r} per kecamatan`, countBy(c(r), kec), 15]), ["Outlet per kecamatan", countBy(filtered, kec), 15], ...P.charts.map(([t, f, l]) => [t, countBy(filtered, f), l])].map((x) => barCard(...x)).join("");
   }
 
-  async function renderVisitMeta(o) {
-    const v = visits.get(o.id);
-    const el = $("visitMeta");
-    if (!el) return;
-    if (!v) { el.textContent = store.mode === "pending" ? "Menghubungkan penyimpanan…" : ""; return; }
-    const nm = await names([v.by, v.updatedBy]);
-    const who = nm[v.by], editor = nm[v.updatedBy];
-    el.textContent = [v.result ? v.result + " ·" : "", v.visited && v.visitedAt ? "Didatangi " + fmtDate(v.visitedAt) : "",
-      who ? "oleh " + who : "", v.updatedAt ? "· diperbarui " + fmtDate(v.updatedAt) : "",
-      editor && editor !== who ? "oleh " + editor : ""].filter(Boolean).join(" ");
-  }
-
-  function openDetail(i) {
-    const o = outlets[i];
-    const e = (k) => esc(o[k]);
-    const coolers = COOLERS.map((c) => [c, o[c + " Availability"] === "Ya" ? `Ya (${e(c + " Amount")})` : esc(o[c + " Availability"])]);
-    const brandRows = BRAND_COLS.map((b) => {
-      const sku = o[b + " SKU Availability"], src = o[b + " Source Of Purchase Type"];
-      if (!sku && !src) return "";
-      return `<div class="detail-section"><h3>${b}</h3>${kv([
-        ["SKU tersedia", esc(sku)],
-        ["Sumber pembelian", esc(src)],
-        ["Nama sumber", e(b + " Source Of Purchase Name")],
-        ["Lokasi sumber", e(b + " Source Of Purchase Location")],
-        ["Cara order", e(b + " Product Order")],
-        ["Pengiriman", e(b + " Product Delivery")],
-      ])}</div>`;
-    }).join("");
-    const photos = PHOTO_COLS.flatMap((c) => splitList(o[c]).map((u) => [c, u]))
-      .filter(([, u]) => /^https:\/\//.test(u))
-      .map(([c, u]) => `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(u)}" alt="${esc(c)}"></a><figcaption>${esc(c)}</figcaption></figure>`)
-      .join("");
-    const gmaps = `https://www.google.com/maps?q=${o.latitude},${o.longitude}`;
-
-    $("modalBody").innerHTML = `
-      <div class="detail-head"><h2>${esc(o["Store Name"] || o.name)}</h2>
-        <p>${e("Address")}</p>
-        ${o._dist != null ? `<p><b>${fmtDist(o._dist)}</b> dari lokasimu</p>` : ""}
-        <p><a href="${gmaps}" target="_blank" rel="noopener">Buka di Google Maps ↗</a></p></div>
-      ${section("Foto", photos ? `<div class="photos">${photos}</div>`
-        : `<p class="no-photo">Tidak ada foto untuk outlet ini.${o.id.startsWith("s2-") ? " Data survei Kota Bekasi tidak menyertakan foto." : ""}</p>`)}
-      ${visitSection(o)}
-      ${section("Info toko", kv([
-        ["Pemilik", e("Store Owner")], ["Tipe toko", e("Store Type")],
-        ["Komunitas retail", esc(o["Retail Community"] + (o["Retail Community Others"] ? " – " + o["Retail Community Others"] : ""))],
-        ["Akses jalan", e("Store Access Type")], ["POI terdekat", e("Nearest POI")],
-        ["Luas toko (m²)", e("Shop Area (M2)")],
-        ["Wilayah", esc([o.Kelurahan, o.Kecamatan, o.Kota, o.Province].filter(Boolean).join(", "))],
-        ["Disurvei", e("created_at")],
-      ]))}
-      ${section("Penjualan", kv([
-        ["Omzet harian rata-rata", o._rev ? rupiah(o._rev) : ""],
-        ["Pembelian AMDK / minggu (karton)", e("Weekly Average Purchase AMDK in Carton (Except Galoon)")],
-        ["Daya beli AMDK (1x belanja)", toNum(o["AMDK Buying Power Average (1 Time Shopping)"]) ? rupiah(toNum(o["AMDK Buying Power Average (1 Time Shopping)"])) : ""],
-        ["Frekuensi belanja / bulan", e("Store Shopping Frequency Average (in 1 month)")],
-        ["Kategori yang dijual", e("Available Category Carry")],
-        ["Top 3 kategori", e("Top 3 Category Carry")],
-      ]))}
-      ${section("Fasilitas pendingin", kv(coolers))}
-      ${section("AMDK", kv([["Brand yang ada", e("Brand Presence AMDK")], ["Top seller", e("Top Seller AMDK")]]))}
-      ${brandRows}
-`;
-    $("modal").classList.remove("hidden");
-    $("modal").scrollTop = 0;
-    document.body.classList.add("no-scroll");
-    $("modalBody").querySelectorAll(".photos img").forEach((img) => img.addEventListener("error", () => {
-      const fail = document.createElement("span");
-      fail.className = "photo-fail";
-      fail.textContent = "Foto tidak bisa dimuat. Ketuk untuk membuka langsung.";
-      img.replaceWith(fail);
-    }, { once: true }));
-    renderVisitMeta(o);
-
-    // Memilih hasil berarti outlet sudah didatangi; kotak alasan mengikuti hasil yang dipilih.
-    // Mengetuk pilihan yang sudah terpilih membatalkannya.
-    const boxes = [...$("modalBody").querySelectorAll(".reason-field")];
-    let picked = visits.get(o.id)?.result || "";
-    $("modalBody").querySelectorAll('input[name="visitResult"]').forEach((el) => el.addEventListener("click", () => {
-      if (el.value === picked) { el.checked = false; picked = ""; } else { picked = el.value; }
-      if (picked) $("visitDone").checked = true;
-      boxes.forEach((b) => { b.hidden = b.dataset.result !== picked; });
-    }));
-    boxes.forEach((b) => {
-      const otherBox = b.querySelector(`input[value="${OTHER}"]`), text = b.querySelector(".reason-other");
-      otherBox.addEventListener("change", () => {
-        text.hidden = !otherBox.checked;
-        if (otherBox.checked) text.focus();
-      });
-    });
-
-    $("visitSave").addEventListener("click", async () => {
-      const btn = $("visitSave");
-      const note = $("visitNote").value.trim();
-      const prev = visits.get(o.id);
-      const result = $("modalBody").querySelector('input[name="visitResult"]:checked')?.value || "";
-      const done = $("visitDone").checked || !!result;
-      let reasons = [];
-      const box = boxes.find((b) => b.dataset.result === result);
-      if (box) {
-        reasons = [...box.querySelectorAll("input[type=checkbox]:checked")].map((el) => el.value).filter((x) => x !== OTHER);
-        if (box.querySelector(`input[value="${OTHER}"]`).checked) {
-          const text = box.querySelector(".reason-other"), txt = text.value.trim();
-          if (!txt) { $("visitMeta").textContent = "Tulis alasan lainnya, atau hapus centang Lainnya."; text.focus(); return; }
-          reasons.push(`${OTHER}: ${txt}`);
-        }
-        if (!reasons.length) { $("visitMeta").textContent = `Pilih minimal satu alasan ${lowerFirst(result)}.`; return; }
-      }
-      const now = new Date().toISOString();
-      let by = store.uid || "";
-      if (store.mode === "api") {
-        by = $("visitBy").value.trim();
-        if (!by) { $("visitMeta").textContent = "Isi nama kamu dulu supaya tim tahu siapa yang datang."; $("visitBy").focus(); return; }
-        lsSet(NAME_LS, by);
-      }
-      const rec = done || note ? {
-        visited: done,
-        result,
-        reasons,
-        note,
-        visitedAt: done ? (prev?.visited && prev.visitedAt) || now : "",
-        updatedAt: now,
-        // Nama pengunjung pertama tidak ditimpa; yang terakhir mengubah dicatat terpisah.
-        by: (prev?.visited && prev.by) || by,
-        updatedBy: by,
-      } : null;
-      btn.disabled = true;
-      $("visitMeta").textContent = "Menyimpan…";
-      try {
-        await saveVisit(o, rec);
-        if (rec) visits.set(o.id, rec); else visits.delete(o.id);
-        await renderVisitMeta(o);
-        $("visitMeta").textContent = "Tersimpan. " + $("visitMeta").textContent;
-      } catch (err) {
-        if (err?.code === "invalid_argument") {
-          store.canWrite = false;
-          renderSyncNote();
-          $("visitMeta").textContent = "Kamu tidak punya izin mengubah data ini. Minta akses Contributor atau Editor ke pemilik halaman.";
-        } else if (err?.code === "kode") {
-          $("visitMeta").textContent = "Kode tim salah atau belum diisi. Masukkan kode tim di bagian atas halaman.";
-        } else if (err?.code === "quota_exceeded") {
-          $("visitMeta").textContent = "Penyimpanan penuh. Hapus tanda yang tidak dipakai lalu coba lagi.";
-        } else {
-          $("visitMeta").textContent = "Gagal menyimpan. Periksa koneksi lalu coba lagi.";
-        }
-      } finally {
-        btn.disabled = !store.canWrite;
-      }
-    });
-  }
-  function closeModal() {
-    $("modal").classList.add("hidden");
-    document.body.classList.toggle("no-scroll", $("filters").classList.contains("open"));
-  }
+  // ---------- rincian toko & isian kunjungan ----------
+  const section = (t, body) => (body ? `<section class="detail-section"><h3>${esc(t)}</h3>${body}</section>` : "");
+  const kv = (l) => { const r = l.filter(([, v]) => v !== "" && v != null); return r.length ? `<dl class="kv">${r.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""; };
+  const myName = () => lsGet("kunjungan-nama") || lsGet(P.ls.name) || lsJson("nof-store-v1", {}).state?.salesName || "";
+  let current = null, mode = "new";
+  function openModal(html) { $("modalBody").innerHTML = html; $("stamp").hidden = true; $("modal").classList.remove("hidden"); $("modal").scrollTop = 0; lockScroll(); $("modalClose").focus({ preventScroll: true }); }
+  function closeModal() { $("modal").classList.add("hidden"); current = null; lockScroll(); }
   $("modalClose").addEventListener("click", closeModal);
   $("modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
-  // ---------- tabs ----------
-  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-" + b.dataset.tab));
-    activeTab = b.dataset.tab;
-    if (activeTab === "map") map.invalidateSize();
-    if (activeTab === "summary" && summaryDirty) { renderSummary(); summaryDirty = false; }
-    if (activeTab === "monitor" && monitorDirty) renderMonitoring();
-  }));
-
-  // ---------- export ----------
-  async function exportExcel() {
-    const btn = $("btnExport");
-    btn.disabled = true;
-    try {
-      const who = await names(filtered.flatMap((o) => [visits.get(o.id)?.by, visits.get(o.id)?.updatedBy]));
-      const extra = ["Status Kunjungan", "Hasil Kunjungan", "Alasan", "Hasil dari catatan", "Tanggal Kunjungan",
-        "Dikunjungi oleh", "Catatan", "Terakhir diperbarui", "Diperbarui oleh"];
-      const aoa = [extra.concat(RAW.cols), ...filtered.map((o) => {
-        const v = visits.get(o.id);
-        return [isVisited(o) ? "Sudah didatangi" : "Belum didatangi", v?.result || "", reasonsOf(o).join("; "),
-          v?.inferred ? "Ya (belum dikonfirmasi)" : "",
-          fmtDate(v?.visitedAt), who[v?.by] || "", v?.note || "", fmtDate(v?.updatedAt),
-          who[v?.updatedBy] || who[v?.by] || ""].concat(RAW.cols.map((c) => o[c]));
-      })];
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws["!autofilter"] = { ref: ws["!ref"] };
-      XLSX.utils.book_append_sheet(wb, ws, "Outlet");
-      const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" });
-      const filename = `outlet_tidak_jual_LM_${new Date().toISOString().slice(0, 10)}.xlsx`;
-      const downloads = window.claude?.use ? await window.claude.use("downloads") : null;
-      if (downloads) {
-        await downloads.save({ filename, data: new Blob([buf]) }).catch(() => {});
-      } else {
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      }
-    } finally {
-      btn.disabled = false;
-    }
+  function openDetail(o, toForm) {
+    current = o;
+    const ph = photosOf(o), v = visits.get(o.id);
+    mode = v && (!P.perVisit || !canNew()) ? "edit" : "new";
+    if (toForm && canNew()) mode = "new";
+    openModal(`<div class="detail-head"><h2 id="modalTitle">${badge(o)}${esc(nameOf(o))}</h2><p>${esc(o[P.addressCol] || [o.Kelurahan, o.Kecamatan, o.Kota].filter(Boolean).join(", "))}</p>
+        <p>${pill(o)}${o._dist != null ? ` <b>${fmtDist(o._dist)}</b> dari lokasimu` : ""}</p>
+        <div class="links"><button class="btn btn-ghost" type="button" data-show="${o._i}">Lihat di peta</button><a class="btn btn-ghost" href="${routeUrl(o)}" target="_blank" rel="noopener">Rute</a>
+        <a class="btn btn-ghost" href="https://www.google.com/maps?q=${o.latitude},${o.longitude}" target="_blank" rel="noopener">Google Maps</a>${phoneLinks(o)}</div></div>
+      ${section("Foto", ph.length ? `<div class="photos">${ph.map(([l, u]) => `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(u)}" alt="${esc(l)}"></a><figcaption>${esc(l)}</figcaption></figure>`).join("")}</div>` : `${satHtml(o)}<p class="empty">Belum ada foto survei untuk toko ini, jadi yang tampil foto satelit di titik petanya. ${esc(P.noPhoto?.(o) || "")}</p>`)}
+      <section class="visit-box" id="visitBox"></section>
+      <div id="visitLog"></div>
+      ${P.detail(o, H).map(([t, l]) => section(t, kv(l))).join("")}
+      <div class="links admin"><button class="btn btn-ghost" type="button" id="btnEditOutlet">Ubah data toko</button><button class="btn btn-ghost" type="button" id="btnHide">Sembunyikan toko</button></div>`);
+    renderForm(); renderLog(); watchPhotos($("modalBody"));
+    $("btnEditOutlet").addEventListener("click", () => outletForm(o));
+    $("btnHide").addEventListener("click", () => hideForm(o));
+    if (toForm) $("visitBox").scrollIntoView({ block: "start" });
+    // Lokasi dipakai untuk mencatat jarak petugas ke toko; hanya bila izinnya sudah pernah diberikan.
+    if (me.lat == null) navigator.permissions?.query({ name: "geolocation" }).then((p) => { if (p.state === "granted") locate(false, true); }).catch(() => {});
   }
-  $("btnExport").addEventListener("click", exportExcel);
+  function renderLog() {
+    const l = [...(hist.get(current.id) || [])].reverse();
+    $("visitLog").innerHTML = section(`Riwayat kunjungan (${l.length})`, l.length ? `<ol class="mini">${l.map((v) => `<li><b>${esc(fmtDate(v.at))}</b> ${esc(v.by || "")} ${pillOf(STATUS[v.result] || (v.visited ? STATUS.visited : STATUS.todo), true)}
+      <span>${esc([v.reasons.join(", "), v.note, v.followUp && "Follow up " + fmtDay(v.followUp), v.dist !== "" && v.dist != null ? fmtDist(+v.dist) + " dari toko" : "", v.updatedBy && v.updatedBy !== v.by ? "diperbarui " + v.updatedBy : "", v.pending ? "belum terkirim" : ""].filter(Boolean).join(" · "))}</span></li>`).join("")}</ol>` : "");
+  }
+  function renderForm() {
+    const o = current, last = visits.get(o.id), v = mode === "edit" ? last : null, res = v?.result || "", rs = v?.reasons || [], off = S.needKey ? "disabled" : "";
+    const box = (r) => {
+      const mine = res === r ? rs : [], other = mine.find((x) => x.startsWith(OTHER)), known = P.reasons[r], extra = mine.filter((x) => !known.includes(x) && !x.startsWith(OTHER));
+      return `<fieldset class="reason-field" data-r="${r}" ${res === r ? "" : "hidden"}><legend>Alasan ${lowerFirst(r)} <small>(boleh lebih dari satu)</small></legend>
+        <div class="why">${[...known, ...extra, OTHER].map((x) => `<label><input type="checkbox" value="${esc(x)}" ${(x === OTHER ? other : mine.includes(x)) ? "checked" : ""} ${off}><span>${esc(x)}</span></label>`).join("")}</div>
+        <input type="text" class="other" placeholder="Tulis alasan lainnya" aria-label="Alasan lainnya" value="${esc((other || "").replace(/^Lainnya:?\s*/, ""))}" ${other ? "" : "hidden"} ${off}></fieldset>`;
+    };
+    $("visitBox").innerHTML = `<h3>${mode === "edit" ? "Perbaiki kunjungan terakhir" : last ? "Catat kunjungan baru" : "Catat kunjungan"}</h3>
+      ${last && canNew() && canEdit() ? `<div class="mode"><button type="button" data-m="new" aria-pressed="${mode === "new"}">Kunjungan baru</button><button type="button" data-m="edit" aria-pressed="${mode === "edit"}">Perbaiki yang terakhir</button></div>` : ""}
+      ${v?.inferred ? '<p class="note-inferred">Hasil ini diperkirakan dari catatan petugas. Periksa, lalu simpan untuk memasukkannya ke Google Sheet.</p>' : ""}
+      ${S.ver === 1 && !P.perVisit ? '<p class="note-inferred">Hasil kunjungan belum bisa disimpan karena skrip Google Sheet masih versi lama.</p>' : ""}
+      <div class="res" role="radiogroup" aria-label="Hasil kunjungan">${RESULTS.map((r) => `<button type="button" role="radio" data-r="${r}" aria-checked="${res === r}" class="r-${STATUS[r].cls}" ${off}>${r}</button>`).join("")}</div>
+      ${Object.keys(P.reasons).map(box).join("")}
+      <label class="field" id="vFollowBox" ${hasFollow() && res === "Perlu follow up" ? "" : "hidden"}><span>Tanggal follow up <small>(kapan toko ini didatangi lagi)</small></span><input type="date" id="vFollow" value="${esc(String(v?.followUp || "").slice(0, 10))}" ${off}></label>
+      <label class="field"><span>Catatan</span><textarea id="vNote" rows="3" placeholder="mis. pemilik tertarik, minta dihubungi minggu depan" ${off}>${esc(v?.note)}</textarea></label>
+      <div class="two"><label class="field"><span>Nama kamu</span><input id="vBy" autocomplete="name" value="${esc(myName())}" placeholder="Nama petugas" ${off}></label>
+      <label class="field"><span>Waktu kunjungan</span><input type="datetime-local" id="vAt" value="${localInput(v?.at && !isNaN(new Date(v.at)) ? v.at : Date.now())}" ${off}></label></div>
+      ${mode === "new" && canNew() ? `<p class="gps" id="gps"></p>` : ""}
+      <p class="form-err" id="vErr" role="alert"></p>
+      <div class="visit-actions"><button class="btn big" id="vSave" type="button" ${off}>${mode === "edit" ? "Simpan perbaikan" : "Simpan kunjungan"}</button>
+      ${v && canEdit() ? `<button class="btn btn-ghost" id="vCancel" type="button" ${off}>Batalkan kunjungan ini</button>` : ""}</div>`;
+    renderGps();
+  }
+  function renderGps() {
+    if (!$("gps")) return;
+    const d = me.lat != null && !me.manual && current._dist != null ? current._dist : null;
+    $("gps").innerHTML = d != null ? `Posisimu ${fmtDist(d)} dari toko, ikut tercatat.` : '<button type="button" class="link" id="gpsOn">Nyalakan lokasi</button> supaya jarakmu ke toko ikut tercatat.';
+  }
+  let armed = 0;
+  $("modalBody").addEventListener("click", (e) => {
+    if (e.target.id === "gpsOn") { $("gps").textContent = "Mencari lokasi…"; locate(false, true); setTimeout(renderGps, 8000); return; }
+    const m = e.target.closest(".mode button"), r = e.target.closest(".res button");
+    if (m) { mode = m.dataset.m; renderForm(); }
+    else if (r) {
+      const on = r.getAttribute("aria-checked") !== "true", pick = on ? r.dataset.r : "";
+      $("visitBox").querySelectorAll(".res button").forEach((b) => b.setAttribute("aria-checked", on && b === r));
+      $("visitBox").querySelectorAll(".reason-field").forEach((f) => { f.hidden = f.dataset.r !== pick; });
+      $("vFollowBox").hidden = !(hasFollow() && pick === "Perlu follow up"); $("vErr").textContent = "";
+    } else if (e.target.id === "vSave") submitVisit();
+    else if (e.target.id === "vCancel") {
+      if (Date.now() - armed > 5000) { armed = Date.now(); e.target.textContent = "Ketuk lagi untuk membatalkan"; return; }
+      armed = 0;
+      const o = current, by = $("vBy").value.trim();
+      if (!by) { fail("Isi nama kamu dulu.", $("vBy")); return; }
+      closeModal(); toast("Membatalkan kunjungan…");
+      saveVisit(o, "cancel", { ...visits.get(o.id), updatedBy: by }).then((ok) => toast(ok ? "Kunjungan dibatalkan." : "Pembatalan tersimpan di HP ini dan dikirim saat ada sinyal."));
+    }
+  });
+  $("modalBody").addEventListener("change", (e) => { const f = e.target.closest(".reason-field"); if (f && e.target.value === OTHER) { const t = f.querySelector(".other"); t.hidden = !e.target.checked; if (e.target.checked) t.focus(); } });
+  function fail(text, el) { $("vErr").textContent = text; el?.focus(); if (!calm) (el || $("vSave")).animate([{ transform: "translateX(-6px)" }, { transform: "translateX(6px)" }, { transform: "none" }], { duration: 110, iterations: 3 }); }
+  function submitVisit() {
+    const o = current, prev = mode === "edit" ? visits.get(o.id) : null;
+    const result = $("visitBox").querySelector('.res [aria-checked="true"]')?.dataset.r || "", note = $("vNote").value.trim(), by = $("vBy").value.trim(), at = new Date($("vAt").value);
+    const f = [...$("visitBox").querySelectorAll(".reason-field")].find((x) => x.dataset.r === result);
+    // Tanpa hasil hanya boleh saat memperbaiki isian lama yang memang belum punya hasil.
+    if (!result && !(prev && (!prev.result || prev.inferred))) return fail("Pilih hasil kunjungan dulu.", $("visitBox").querySelector(".res button"));
+    let reasons = [];
+    if (f) {
+      reasons = [...f.querySelectorAll("input:checked")].map((x) => x.value).filter((x) => x !== OTHER);
+      if (f.querySelector(`input[value="${OTHER}"]`).checked) {
+        const t = f.querySelector(".other"), text = t.value.trim().replace(/;/g, ",");
+        if (!text) return fail("Tulis alasan lainnya, atau hapus pilihan Lainnya.", t);
+        reasons.push(`${OTHER}: ${text}`);
+      }
+      if (!reasons.length) return fail(`Pilih minimal satu alasan ${lowerFirst(result)}.`, f.querySelector("input"));
+    }
+    if (!by) return fail("Isi nama kamu dulu supaya tim tahu siapa yang datang.", $("vBy"));
+    if (isNaN(at) || at > Date.now() + 3600e3) return fail("Waktu kunjungan belum benar.", $("vAt"));
+    const gps = mode === "new" && me.lat != null && !me.manual && o._dist != null;
+    const now = new Date().toISOString();
+    // Waktu di isian hanya sampai menit; bila tidak diubah, waktu aslinya dipertahankan.
+    const time = prev?.at && localInput(prev.at) === $("vAt").value ? prev.at : localInput(now) === $("vAt").value ? now : at.toISOString();
+    const rec = { vid: prev?.vid || uid(), visited: true, at: time, result, reasons, note, by: prev?.by || by, updatedBy: by, updatedAt: now,
+      followUp: result === "Perlu follow up" && hasFollow() ? $("vFollow").value : "", dist: gps ? Math.round(o._dist) : prev?.dist ?? "", ...(gps ? { lat: me.lat, lng: me.lng } : {}) };
+    lsSet("kunjungan-nama", by);
+    celebrate(o, result ? STATUS[result] : STATUS.visited, saveVisit(o, prev ? "edit" : "new", rec));
+  }
+  function celebrate(o, st, sending) {
+    const s = $("stamp"), box = document.querySelector(".modal-box");
+    s.style.setProperty("--c", st.color); s.firstChild.textContent = st.short; s.hidden = false; $("modal").scrollTop = 0;
+    if (st.rank > 4 && !calm) {
+      const r = box.getBoundingClientRect(), x = r.left + r.width / 2, y = Math.min(r.top + r.height / 2, innerHeight / 2);
+      for (let i = 0; i < 22; i++) {
+        const d = document.createElement("i"), a = (i / 22) * 6.28, far = 140 + ((i * 11) % 90);
+        d.className = "drop"; d.style.cssText = `left:${x}px;top:${y}px;background:${["var(--liquid)", "var(--spark)", "#16a34a"][i % 3]};--x:${Math.cos(a) * far}px;--y:${Math.sin(a) * far + 60}px;animation-delay:${0.18 + (i % 4) * 0.03}s`;
+        document.body.append(d); setTimeout(() => d.remove(), 1500);
+      }
+    }
+    sending.then((ok) => toast(ok ? `${nameOf(o)}: tersimpan di Google Sheet.` : S.needKey ? "Kode tim salah atau belum diisi. Isianmu aman di HP ini, masukkan kode di atas untuk mengirimnya." : "Belum bisa terkirim. Isianmu aman di HP ini dan dikirim otomatis saat ada sinyal."));
+    setTimeout(() => { if (current === o) closeModal(); if (activeTab === "map" && document.querySelector(".store-pop")) showStore(o); }, calm ? 700 : 1300);
+  }
 
-  const dates = outlets.map((o) => o.created_at).filter(Boolean).sort();
-  $("subtitle").textContent = `${fmt.format(outlets.length)} outlet hasil survei · ${dates[0].slice(0, 10)} s/d ${dates[dates.length - 1].slice(0, 10)}`;
-  const setTopbarH = () => document.documentElement.style.setProperty("--topbar-h", document.querySelector(".topbar").offsetHeight + "px");
-  setTopbarH();
-  window.addEventListener("resize", setTopbarH);
+  // ---------- tambah / ubah / sembunyikan outlet ----------
+  // Perubahan ditulis sebagai baris baru di tab "Outlet Web"; data awal tidak pernah ditimpa.
+  const origin = new Map();
+  function applyShared(l) {
+    const sig = JSON.stringify(l);
+    if (sig === S.sharedSig) return;
+    S.sharedSig = sig;
+    origin.forEach((v, id) => { const o = byKey.get(id); Object.keys(v).forEach((k) => { o[k] = v[k]; }); o._hidden = false; prepare(o); });
+    all.slice(baseCount).forEach((o) => { if (!o._local) o._hidden = false; });
+    l.forEach((x) => {
+      let d = {}, o = byKey.get(x.id);
+      try { d = x.data ? JSON.parse(x.data) : {}; } catch (e) { return; }
+      delete d.id;
+      if (x.jenis === "baru" && !o) { addOutlet({ ...Object.fromEntries(RAW.cols.map((c) => [c, ""])), ...d, id: x.id, _new: true }); return; }
+      if (!o) return;
+      if (x.jenis === "baru") { o._local = false; return; }
+      if (o._i < baseCount && !origin.has(x.id)) origin.set(x.id, Object.fromEntries(RAW.cols.map((c) => [c, o[c]])));
+      if (x.jenis === "ubah") { Object.assign(o, d); prepare(o); }
+      o._hidden = x.jenis === "sembunyi" ? true : x.jenis === "tampil" ? false : o._hidden;
+    });
+    markers.clear(); cluster.clearLayers(); shownKey = null;
+    reindex(); fillFilters();
+  }
+  const localOnly = () => all.filter((o) => o._local && !o._hidden);
+  const FIELDS = [["Nama toko", P.nameCol, "wajib"], ...(P.codeCol ? [["Kode outlet", P.codeCol]] : []), ...(P.addressCol ? [["Alamat", P.addressCol]] : []), ["Kelurahan", "Kelurahan"], ["Kecamatan", "Kecamatan"], ["Kota", "Kota"], ...P.form];
+  const oldScript = () => '<p class="note-inferred">Fitur ini aktif setelah skrip Google Sheet diperbarui ke versi 3.</p>';
+  const adminField = () => `<label class="field"><span>Kode admin</span><input type="password" id="ofAdmin" autocomplete="off" value="${esc(lsGet("kunjungan-admin-" + KEY))}"></label>`;
+  async function sendOutlets(jenis, items) {
+    const admin = $("ofAdmin")?.value.trim() || "", by = $("ofBy")?.value.trim() || myName();
+    try {
+      for (let i = 0; i < items.length; i += 200) await api({ action: "outlet", jenis, admin, by, items: items.slice(i, i + 200) });
+    } catch (e) {
+      throw { admin: "Kode admin salah.", admin_belum: "Kode admin belum dipasang di skrip Google Sheet (lihat README).", kode: "Kode tim salah atau belum diisi." }[e?.code] || "Gagal menyimpan. Periksa koneksi lalu coba lagi.";
+    }
+    if (admin) lsSet("kunjungan-admin-" + KEY, admin);
+    S.saves++; S.sig = "";
+    await load();
+  }
+  function outletForm(o) {
+    current = null;
+    openModal(`<div class="detail-head"><h2 id="modalTitle">${o ? "Ubah data toko" : "Tambah outlet"}</h2><p>${o ? "Hanya admin yang bisa mengubah data toko." : "Outlet baru langsung terlihat oleh semua orang di tim."}</p></div>${S.ver < 3 ? oldScript() : ""}
+      <form id="outletForm" class="outlet-form">${FIELDS.map(([l, k, t], i) => `<label class="field"><span>${esc(l)}${t === "wajib" ? " (wajib)" : ""}</span>${t === "pilih" ? `<select data-f="${i}"><option></option>${uniq(all, k).map((x) => `<option ${o?.[k] === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>` : `<input data-f="${i}" value="${esc(o?.[k])}">`}</label>`).join("")}
+      <label class="field"><span>Latitude (wajib)</span><input id="ofLat" value="${o ? o.latitude : ""}" placeholder="-6.2146"></label><label class="field"><span>Longitude (wajib)</span><input id="ofLng" value="${o ? o.longitude : ""}" placeholder="106.8451"></label>
+      <button class="btn btn-ghost" type="button" id="ofHere">Pakai lokasi saya</button><label class="field"><span>Nama kamu</span><input id="ofBy" value="${esc(myName())}"></label>${o ? adminField() : ""}
+      <p class="form-err" id="ofErr" role="alert"></p><button class="btn big" type="submit" ${S.ver < 3 ? "disabled" : ""}>${o ? "Simpan perubahan" : "Tambah outlet"}</button></form>`);
+    $("ofHere").addEventListener("click", () => navigator.geolocation?.getCurrentPosition((p) => { $("ofLat").value = p.coords.latitude.toFixed(6); $("ofLng").value = p.coords.longitude.toFixed(6); }, () => { $("ofErr").textContent = "Lokasi belum bisa dibaca. Nyalakan GPS dan izin lokasi."; }, { enableHighAccuracy: true, timeout: 15000 }));
+    $("outletForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const d = {}, err = (t) => { $("ofErr").textContent = t; }, a = coord($("ofLat").value), b = coord($("ofLng").value), btn = e.target.querySelector("[type=submit]");
+      FIELDS.forEach(([, k], i) => { d[k] = e.target.querySelector(`[data-f="${i}"]`).value.trim(); });
+      if (d[P.nameCol].length < 2) return err("Isi nama tokonya dulu.");
+      if (!okCoord(a, b)) return err("Koordinat belum benar. Contoh: -6.2146 dan 106.8451.");
+      if (!$("ofBy").value.trim()) return err("Isi nama kamu dulu.");
+      Object.assign(d, { latitude: a, longitude: b });
+      if (!o && dupKeys().has(dupKey(d)) && !btn.dataset.sure) { btn.dataset.sure = "1"; btn.textContent = "Tetap tambahkan"; return err("Sudah ada toko dengan nama dan lokasi yang sama."); }
+      btn.disabled = true; err("Menyimpan…");
+      try { await sendOutlets(o ? "ubah" : "baru", [{ id: o?.id || "w-" + uid(), nama: d[P.nameCol], data: d }]); closeModal(); toast(o ? "Data toko diperbarui." : "Outlet ditambahkan."); } catch (t) { err(t); btn.disabled = false; }
+    });
+  }
+  function hideForm(o) {
+    current = null;
+    openModal(`<div class="detail-head"><h2 id="modalTitle">Sembunyikan ${esc(nameOf(o))}?</h2><p>Toko ini tidak lagi tampil di web untuk semua orang. Datanya dan riwayat kunjungannya tetap ada, dan admin bisa menampilkannya lagi.</p></div>${S.ver < 3 ? oldScript() : ""}
+      <form id="hideForm">${adminField()}<p class="form-err" id="ofErr" role="alert"></p><button class="btn big" type="submit" ${S.ver < 3 ? "disabled" : ""}>Sembunyikan</button></form>`);
+    $("hideForm").addEventListener("submit", (e) => { e.preventDefault(); sendOutlets("sembunyi", [{ id: o.id, nama: nameOf(o) }]).then(() => { closeModal(); toast("Toko disembunyikan."); }, (t) => { $("ofErr").textContent = t; }); });
+  }
+  $("btnAdd").addEventListener("click", () => outletForm(null));
+  $("btnHidden").addEventListener("click", () => {
+    const l = all.filter((o) => o._hidden);
+    openModal(`<div class="detail-head"><h2 id="modalTitle">Toko yang disembunyikan</h2></div>${adminField()}<p class="form-err" id="ofErr" role="alert"></p><div class="log">${l.map((o) => `<div class="log-i"><span class="log-h"><b>${esc(nameOf(o))}</b><button class="btn btn-ghost" type="button" data-back="${o._i}">Tampilkan lagi</button></span></div>`).join("")}</div>`);
+    $("modalBody").querySelectorAll("[data-back]").forEach((b) => b.addEventListener("click", () => { const o = all[b.dataset.back]; sendOutlets("tampil", [{ id: o.id, nama: nameOf(o) }]).then(() => { closeModal(); toast("Toko ditampilkan lagi."); }, (t) => { $("ofErr").textContent = t; }); }));
+  });
 
-  initStore();
-  apply();
+  // ---------- impor & unduh ----------
+  const dupKey = (d) => `${String(d[P.nameCol]).trim().toUpperCase()}|${(+d.latitude).toFixed(4)}|${(+d.longitude).toFixed(4)}`;
+  const dupKeys = () => new Set(all.map(dupKey));
+  const ALIAS = { nama: ["name", "nama", "namatoko", "namapelanggan", "namaoutlet", "namaahs", "storename"], kode: ["outletcode", "kodepelanggan", "idcustomer", "idpelanggan", "kodeoutlet", "kode"], alamat: ["address", "alamat", "alamatahs", "alamatlengkap"],
+    Kelurahan: ["kelurahan"], Kecamatan: ["kecamatan"], Kota: ["city", "kota", "kotakabupaten"], latitude: ["latitude", "lat", "koordinatlat"], longitude: ["longitude", "long", "lng", "koordinatlng", "koordinatlong"],
+    Telepon: ["telepon", "nohp", "hp", "phone", "notelp"], Pemilik: ["pemilik", "storeowner"], "Store Owner": ["pemilik", "storeowner"], Sales: ["salesman", "sales", "namasales"], Rayon: ["rayon", "depo"], RSM: ["rsm"] };
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+  $("btnImport").addEventListener("click", () => { $("importFile").value = ""; $("importFile").click(); });
+  $("importFile").addEventListener("change", async () => {
+    const file = $("importFile").files[0];
+    if (!file) return;
+    if (!window.XLSX) { toast("Pembaca Excel belum selesai dimuat. Coba lagi sebentar."); return; }
+    let rows;
+    try {
+      const wb = /\.(csv|txt)$/i.test(file.name) ? XLSX.read(await file.text(), { type: "string", raw: true }) : XLSX.read(await file.arrayBuffer());
+      rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+    } catch (e) { toast("File tidak bisa dibaca. Pakai file Excel atau CSV."); return; }
+    const seen = dupKeys(), good = [], bad = [];
+    let dup = 0;
+    const pairs = [["nama", P.nameCol], ...(P.codeCol ? [["kode", P.codeCol]] : []), ...(P.addressCol ? [["alamat", P.addressCol]] : []), ...["Kelurahan", "Kecamatan", "Kota"].map((k) => [k, k]), ...P.form.map(([, k]) => [k, k])];
+    rows.forEach((r, i) => {
+      const byName = new Map(Object.keys(r).map((k) => [norm(k), k])), get = (a, k) => { const h = [norm(k), ...(ALIAS[a] || [])].find((x) => byName.has(x)); return h ? String(r[byName.get(h)]).trim() : ""; };
+      const d = Object.fromEntries(pairs.map(([a, k]) => [k, get(a, k)]));
+      d.latitude = coord(get("latitude", "latitude")); d.longitude = coord(get("longitude", "longitude"));
+      if (d[P.nameCol].length < 2) bad.push([i + 2, "nama toko kosong"]);
+      else if (!okCoord(d.latitude, d.longitude)) bad.push([i + 2, "koordinat kosong atau salah"]);
+      else if (seen.has(dupKey(d))) dup++;
+      else { seen.add(dupKey(d)); good.push({ id: "w-" + uid(), nama: d[P.nameCol], data: d }); }
+    });
+    openModal(`<div class="detail-head"><h2 id="modalTitle">Impor ${fmt.format(good.length)} outlet baru?</h2><p>Dari ${fmt.format(rows.length)} baris: ${fmt.format(dup)} sudah ada dan dilewati, ${fmt.format(bad.length)} bermasalah.</p></div>${S.ver < 3 ? oldScript() : ""}
+      ${bad.length ? section("Baris bermasalah", `<p>${bad.slice(0, 8).map(([n, t]) => `Baris ${n}: ${t}`).join("<br>")}${bad.length > 8 ? `<br>dan ${bad.length - 8} lainnya` : ""}</p>`) : ""}
+      ${good.length ? section("Contoh yang akan masuk", `<p>${good.slice(0, 5).map((x) => esc([x.nama, x.data.Kecamatan].filter(Boolean).join(", "))).join("<br>")}</p>`) : ""}
+      <p class="form-err" id="ofErr" role="alert"></p><button class="btn big" type="button" id="doImport" ${good.length && S.ver >= 3 ? "" : "disabled"}>Impor dan bagikan ke tim</button>`);
+    $("doImport").addEventListener("click", async (e) => {
+      e.target.disabled = true; $("ofErr").textContent = "Mengirim…";
+      try { await sendOutlets("baru", good); closeModal(); toast(`${fmt.format(good.length)} outlet ditambahkan.`); } catch (t) { $("ofErr").textContent = t; e.target.disabled = false; }
+    });
+  });
+  function download(kind) {
+    if (!window.XLSX) { toast("Pembuat Excel belum selesai dimuat. Coba lagi sebentar."); return; }
+    const head = ["Status Kunjungan", "Hasil Kunjungan", "Alasan", "Hasil dari catatan", "Tanggal Kunjungan", "Dikunjungi oleh", "Catatan", "Tanggal Follow-up", "Jarak Petugas (m)", "Jumlah Kunjungan", "Terakhir diperbarui", "Diperbarui oleh"];
+    const sheet = XLSX.utils.aoa_to_sheet([head.concat(RAW.cols), ...filtered.map((o) => {
+      const v = visits.get(o.id) || {};
+      return [isVisited(o) ? "Sudah didatangi" : "Belum didatangi", v.result || "", reasonsOf(o).join("; "), v.inferred ? "Ya (belum dikonfirmasi)" : "", fmtDate(v.at), v.by || "", v.note || "", v.followUp || "", v.dist ?? "", hist.get(o.id)?.length || 0, fmtDate(v.updatedAt), v.updatedBy || v.by || ""].concat(RAW.cols.map((c) => o[c]));
+    })]);
+    sheet["!autofilter"] = { ref: sheet["!ref"] };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet, "Outlet");
+    if (kind === "xlsx") {
+      const log = filtered.flatMap((o) => (hist.get(o.id) || []).map((v) => [nameOf(o), o.Kecamatan, fmtDate(v.at), v.by, v.result, v.reasons.join("; "), v.note, v.followUp || "", v.dist ?? ""]));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Nama Toko", "Kecamatan", "Waktu", "Petugas", "Hasil", "Alasan", "Catatan", "Follow-up", "Jarak Petugas (m)"], ...log]), "Riwayat");
+    }
+    XLSX.writeFile(wb, `${P.file}_${dayKey(new Date())}.${kind}`, { bookType: kind });
+  }
+  $("btnExport").addEventListener("click", () => download("xlsx"));
+  $("btnCsv").addEventListener("click", () => download("csv"));
+
+  // ---------- isian yang tertinggal di web AHS lama ----------
+  // Web lama menyimpan di browser yang sama. Kunjungan yang belum terkirim ikut dikirim dari sini;
+  // penyimpanan web lama tidak diubah, dan sheet menolak visit_id yang sudah ada.
+  if (P.perVisit) (function () {
+    const st = lsJson("nof-store-v1", {}).state;
+    if (!st) return;
+    (st.outlets || []).forEach((x) => {
+      if (!x?.id || byKey.has(x.id) || x.is_active === false) return;
+      addOutlet({ ...Object.fromEntries(RAW.cols.map((c) => [c, ""])), id: x.id, "Kode Outlet": x.outlet_code, "Nama Toko": x.name, Alamat: x.address, Kelurahan: x.kelurahan, Kecamatan: x.kecamatan, Kota: x.city, Sales: x.salesman, Rayon: x.rayon, Kategori: x.category,
+        latitude: x.latitude, longitude: x.longitude, Telepon: x.phone || "", _local: true });
+    });
+    const taken = new Set(lsJson("kunjungan-ahs-lama", [])), add = [];
+    (st.visits || []).forEach((v) => {
+      const o = byKey.get(v.outlet_id);
+      if (v.synced || taken.has(v.id) || !o) return;
+      const r = v.hasil ? P.read(v.hasil + (v.hasil === "Tidak mau CB" && v.alasan ? ": " + v.alasan : "")) : { result: v.visit_status === "followup" ? "Perlu follow up" : "", reasons: [] };
+      const rec = { vid: v.id, visited: true, at: v.visit_time, by: v.sales_name, updatedBy: v.sales_name, note: v.notes || "", followUp: v.follow_up_date || "", lat: v.sales_lat, lng: v.sales_lng, dist: v.sales_lat != null ? Math.round(distM(v.sales_lat, v.sales_lng, o.latitude, o.longitude)) : "", ...r };
+      add.push({ req: uid(), id: o.id, op: "new", rec, bodies: bodiesFor(o, "new", rec) }); taken.add(v.id);
+    });
+    if (add.length) { setQueue([...queue(), ...add]); lsSet("kunjungan-ahs-lama", JSON.stringify([...taken])); }
+    reindex();
+  })();
+  document.addEventListener("click", (e) => {
+    if (e.target.id !== "btnShare") return;
+    e.target.disabled = true;
+    const c = RAW.cols.filter((k) => k !== "id");
+    sendOutlets("baru", localOnly().map((o) => ({ id: o.id, nama: nameOf(o), data: Object.fromEntries(c.map((k) => [k, o[k]])) }))).then(() => toast("Outlet dibagikan ke tim."), (t) => { toast(t); e.target.disabled = false; });
+  });
+
+  // ---------- tab ----------
+  function setTab(k) {
+    activeTab = k;
+    document.querySelectorAll(".tab").forEach((b) => { const on = b.dataset.tab === k; b.classList.toggle("active", on); b.setAttribute("aria-selected", on); if (on) moveInd(b); });
+    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-" + k));
+    if (k === "map") map.invalidateSize();
+    draw();
+  }
+  function moveInd(b) { $("tabInd").style.cssText = `width:${b.offsetWidth * 0.6}px;transform:translateX(${b.offsetLeft + b.offsetWidth * 0.2}px)`; const t = $("tabs"); if (t.scrollWidth > t.clientWidth) t.scrollTo({ left: b.offsetLeft - 60, behavior: calm ? "auto" : "smooth" }); }
+  $("tabs").addEventListener("click", (e) => { const b = e.target.closest(".tab"); if (b) setTab(b.dataset.tab); });
+  const resize = () => { moveInd(document.querySelector(".tab.active")); document.documentElement.style.setProperty("--bar-h", document.querySelector(".bar").offsetHeight + "px"); };
+  addEventListener("resize", resize); document.fonts?.ready.then(resize);
+
+  // ---------- versi baru ----------
+  const checkVersion = () => { if (!document.hidden && window.VERSI?.build) fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((v) => { if (v?.build && v.build !== window.VERSI.build) $("update").hidden = false; }).catch(() => {}); };
+  $("btnUpdate").addEventListener("click", () => location.reload());
+  setInterval(checkVersion, 300000);
+
+  // ---------- mulai ----------
+  fillFilters(); rebuild(); apply(); resize(); renderSync();
+  load();
+  setInterval(() => { if (!document.hidden) load(); }, 30000);
+  addEventListener("online", load);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); checkVersion(); } });
+  navigator.permissions?.query({ name: "geolocation" }).then((p) => { if (p.state === "granted") locate(false, true); }).catch(() => {});
 })();

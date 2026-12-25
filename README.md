@@ -1,75 +1,52 @@
-# Outlet Tidak Jual LM
+# Web kunjungan outlet: AHS, LM, dan Beruang
 
-Web statis untuk menjelajahi data survei 3.022 outlet (Jakarta Timur, Kota Depok, dan Kota Bekasi) yang tidak menjual LM.
+Satu web statis untuk tiga program. Programnya dipilih di atas halaman atau lewat alamat:
+`#ahs`, `#lm`, `#beruang`. Semua fitur tersedia di ketiganya:
 
-Fitur:
-- **Peta** outlet (cluster, warna per tipe toko) dengan popup & detail
-- **Tabel** yang bisa diurutkan, klik baris untuk detail lengkap + foto display
-- **Ringkasan** distribusi per kecamatan, brand AMDK, top seller, sumber pembelian, omzet, dll.
-- Filter: pencarian, kota → kecamatan → kelurahan, tipe toko, akses jalan, komunitas, top seller, brand AMDK, fasilitas pendingin
-- Tanda **sudah didatangi** + catatan per outlet, terlihat oleh seluruh tim lewat Google Sheet
-- Unduh Excel sesuai filter, termasuk status, tanggal, petugas, dan catatan kunjungan
+- **Peta**: warna titik sesuai hasil, ketuk toko untuk kartu berfoto, outlet terdekat, rute
+- **Daftar**: tambah, impor, unduh Excel/CSV, ubah dan sembunyikan toko (admin)
+- **Riwayat**: semua kunjungan per toko
+- **Monitoring**: hasil, jatuh tempo follow up, kunjungan hari ini, progres kota › kecamatan › kelurahan, per petugas, per hari
+- **Ringkasan**: distribusi data sesuai filter
+- Isian tanpa sinyal disimpan di HP dan dikirim otomatis saat tersambung lagi
 
-## Menjalankan
+Toko tanpa foto survei menampilkan foto satelit (Esri World Imagery) di titik petanya, tanpa kunci API.
 
-Buka `index.html` langsung di browser, atau:
+## Isi folder
 
-```sh
-python3 -m http.server 8000   # lalu buka http://localhost:8000
-```
+| File | Isi |
+| --- | --- |
+| `programs.js` | perbedaan antar program: kolom, filter, alasan, tabel, grafik |
+| `app.js`, `style.css`, `index.html` | web, sama untuk semua program |
+| `config.js` | alamat Web App Apps Script tiap program |
+| `data/<program>/` | data outlet |
+| `apps-script/<PROGRAM>.gs` | skrip untuk Google Sheet tiap program |
 
-Bisa juga di-hosting via GitHub Pages (Settings → Pages → branch ini, folder root).
+Coba di komputer: `python3 -m http.server 8000`, lalu buka http://localhost:8000. Isian dari sini
+tetap masuk ke Google Sheet asli.
 
-## Memperbarui data
+Setiap kali file web atau data berubah, jalankan `python3 scripts/stamp.py` supaya browser memuat
+versi terbaru dan halaman yang sedang terbuka memberi tahu ada versi baru.
 
-```sh
-pip install openpyxl
-python3 scripts/convert.py Data_Outlet_tidak_jual_LM.xlsx
-```
+## Memperbarui skrip Google Sheet ke versi 3
 
-Skrip membaca `Sheet1` (data lengkap), menambahkan outlet dari `Sheet2` yang belum ada di Sheet1
-(mis. Kota Bekasi, kolomnya lebih sedikit), lalu menulis ulang `data/outlets.js`.
+Setiap program punya Google Sheet sendiri. Isian lama tidak diubah; versi 3 menambah kolom di kanan
+dan tab baru (Riwayat atau Perubahan, dan Outlet Web). Lakukan di ketiga sheet:
 
-Setiap kali `app.js`, `style.css`, `config.js`, atau data berubah, jalankan `python3 scripts/stamp.py`
-(convert.py menjalankannya otomatis) supaya browser memuat versi terbaru, bukan file lama dari cache.
+1. Buka sheet program itu → **Extensions → Apps Script**.
+2. Ganti seluruh isi `Code.gs` dengan [`LM.gs`](apps-script/LM.gs), [`BERUANG.gs`](apps-script/BERUANG.gs), atau [`AHS.gs`](apps-script/AHS.gs), lalu simpan.
+3. **Project Settings → Script Properties**: tambah `KODE_ADMIN` (untuk mengubah dan menyembunyikan toko).
+   `KODE_TIM` boleh diisi bila web hanya boleh dibuka dengan kode.
+4. **Deploy → Manage deployments** → ikon pensil → **Version: New version** → **Deploy**.
+   Jangan pilih *New deployment*, karena alamatnya akan berubah.
 
-## Tanda kunjungan bersama (Google Sheet)
+Selama skrip masih versi lama, web tetap bisa dipakai untuk mencatat kunjungan. Yang belum aktif:
+menambah dan mengubah toko, riwayat lengkap dan tanggal follow up di LM/Beruang, serta memperbaiki
+dan membatalkan kunjungan di AHS.
 
-Tanpa pengaturan, tanda kunjungan hanya tersimpan di browser masing-masing. Supaya seluruh tim
-melihat outlet mana yang sudah didatangi, sambungkan ke Google Sheet:
+## Memperbarui data outlet
 
-1. Buat Google Sheet baru (mis. "Kunjungan Outlet LM").
-2. Di sheet itu buka **Extensions → Apps Script**, hapus isi `Code.gs`, lalu tempel isi
-   [`apps-script/Code.gs`](apps-script/Code.gs). Simpan.
-3. (Disarankan) **Project Settings → Script Properties → Add script property**:
-   `KODE_TIM` = kode rahasia tim. Tanpa ini, siapa pun yang tahu alamatnya bisa mengubah data.
-4. **Deploy → New deployment → Select type: Web app**.
-   - Execute as: **Me**
-   - Who has access: **Anyone**
-   - Klik **Deploy**, izinkan aksesnya, lalu salin **Web app URL** (berakhiran `/exec`).
-5. Tempel URL itu ke `config.js`:
-   ```js
-   window.VISITS_API = "https://script.google.com/macros/s/XXXX/exec";
-   ```
-   lalu commit & push.
+- LM: `python3 scripts/convert.py <file.xlsx>` (perlu `pip install openpyxl`)
+- AHS: `python3 scripts/convert_ahs.py`, lihat keterangan di awal file
 
-Tab **Kunjungan** di sheet terisi otomatis (id, nama toko, kecamatan, kelurahan, status, tanggal,
-petugas, catatan, hasil kunjungan, alasan belum mau CB, diperbarui oleh). Web memuat ulang data tiap 30 detik. Kalau `Code.gs` diubah, buat versi baru
-lewat **Deploy → Manage deployments → Edit → Version: New version** supaya URL tetap sama.
-
-### Memperbarui skrip ke versi 2 (hasil kunjungan)
-
-Versi 2 menambah kolom **J Hasil Kunjungan** (Deal NOO / CB / Belum mau CB), **K Alasan Belum Mau CB**,
-dan **L Diperbarui oleh**. Baris yang sudah ada tidak diubah; kolom baru hanya ditambahkan judulnya.
-
-1. Buka Google Sheet tim → **Extensions → Apps Script**.
-2. Ganti seluruh isi `Code.gs` dengan isi terbaru [`apps-script/Code.gs`](apps-script/Code.gs), lalu simpan.
-3. **Deploy → Manage deployments** → pilih deployment yang ada → ikon pensil (**Edit**) →
-   **Version: New version** → **Deploy**. URL Web App tetap sama, `config.js` tidak perlu diubah.
-
-Selama skrip belum diperbarui, web tetap bisa menyimpan tanda didatangi dan catatan, tetapi pilihan
-hasil kunjungan dinonaktifkan dengan peringatan.
-
-Hasil **Perlu follow up** dan **Toko tidak potensi** beserta alasannya juga disimpan di
-kolom J–K yang sama, jadi tidak perlu memperbarui skrip lagi. Judul kolom K boleh diganti menjadi
-"Alasan" langsung di sheet; skrip membaca kolom menurut posisinya, bukan judulnya.
+Jangan mengganti `id` outlet yang sudah ada, karena kunjungan dicocokkan lewat `id`.
