@@ -58,17 +58,9 @@ window.PROGRAMS = (function () {
   const HAS = { "Kode outlet": "Kode Outlet", "Status FU/NOO": "Status FU/NOO", "Transaksi Collagena": "Transaksi Collagena",
     "Transaksi S7K Kids": "Transaksi S7K Kids", "Info grosir S7K": "Beli S7K - Nama", "Foto toko": "Foto Toko" };
 
-  // Bentuk wadah di kepala halaman, terisi sesuai persentase outlet yang sudah didatangi.
-  const BOTTLE = { top: 24, bubble: "#fff", shape: "M46 6h28v18c0 8 26 14 26 34v98a16 16 0 0 1-16 16H36a16 16 0 0 1-16-16V58c0-20 26-26 26-34Z",
-    cap: '<rect x="43" y="0" width="34" height="14" rx="4" fill="var(--spark)"/><path d="M22 84h76v34H22z" fill="#fff" opacity=".18"/>' };
-  const GALLON = { top: 28, bubble: "#fff", shape: "M44 6h32v20c0 10 30 12 30 30v26c0 5-5 5-5 10s5 5 5 10v52a18 18 0 0 1-18 18H32a18 18 0 0 1-18-18v-52c0-5 5-5 5-10s-5-5-5-10V56c0-18 30-20 30-30Z",
-    cap: '<rect x="41" y="0" width="38" height="13" rx="4" fill="var(--spark)"/>' };
-  const GLASS = { top: 34, bubble: "#ffe3a6", shape: "M14 26h92l-11 134a13 13 0 0 1-13 12H38a13 13 0 0 1-13-12Z",
-    cap: '<circle cx="30" cy="20" r="12" fill="var(--on)"/><circle cx="90" cy="20" r="12" fill="var(--on)"/><path d="M10 26h100" stroke="var(--on)" stroke-width="8" stroke-linecap="round"/>' };
-
   return {
     ahs: {
-      tab: "AHS", title: "Outlet AHS", file: "outlet_AHS", vessel: GALLON, data: ["data/ahs/outlets.js"], perVisit: true,
+      tab: "AHS", title: "Outlet AHS", file: "outlet_AHS", data: ["data/ahs/outlets.js"], perVisit: true,
       ls: { key: "ahs-team-key", name: "" }, nameCol: "Nama Toko", addressCol: "Alamat", codeCol: "Kode Outlet",
       search: ["Nama Toko", "Kode Outlet", "Alamat", "Kelurahan", "Kecamatan", "Kota", "Sales", "Rayon", "Telepon"], searchHint: "mis. jihan cibubur, 335-121899",
       reasons: {
@@ -90,7 +82,7 @@ window.PROGRAMS = (function () {
     },
 
     lm: {
-      tab: "LM", title: "Outlet Tidak Jual LM", file: "outlet_tidak_jual_LM", vessel: BOTTLE, data: ["data/lm/hasil-dari-catatan.js", "data/lm/outlets.js"],
+      tab: "LM", title: "Outlet Tidak Jual LM", file: "outlet_tidak_jual_LM", data: ["data/lm/hasil-dari-catatan.js", "data/lm/outlets.js"],
       ls: { key: "outlet-lm-team-key", name: "outlet-lm-name" }, nameCol: "Store Name", addressCol: "Address",
       search: ["Store Name", "name", "Store Owner", "Address", "Kelurahan", "Kecamatan", "Kota"], searchHint: "mis. warung pondok bambu",
       reasons: { ...REASONS, "Toko tidak potensi": ["Toko terlalu kecil", "Penjualan AMDK sangat sedikit", "Tidak menjual AMDK", "Lokasi sepi pembeli", "Toko akan tutup / pindah"] },
@@ -130,7 +122,7 @@ window.PROGRAMS = (function () {
     },
 
     beruang: {
-      tab: "Beruang", title: "Maps Beruang", file: "maps_beruang", vessel: GLASS, data: ["data/beruang/hasil-dari-catatan.js", "data/beruang/outlets.js"],
+      tab: "Beruang", title: "Maps Beruang", file: "maps_beruang", data: ["data/beruang/hasil-dari-catatan.js", "data/beruang/outlets.js"],
       about: "Outlet Bear Brand yang belum jual S7K & Collagena",
       ls: { key: "maps-beruang-team-key", name: "maps-beruang-name" }, nameCol: "Nama Toko", codeCol: "Kode Outlet",
       search: ["Nama Toko", "Pemilik", "Kelurahan", "Kecamatan", "Kota", "RSM", "Status FU/NOO", "Kode Outlet", "Beli S7K - Nama", "Beli S7K - Lokasi", "Beli BB - Nama", "Grosir BB", "Sales"],

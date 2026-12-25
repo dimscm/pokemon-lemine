@@ -11,7 +11,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TAGS = ["style.css", "config.js", "programs.js"]
+TAGS = ["style.css", "config.js", "programs.js", "scenes.js"]
 LOADED = ["app.js"] + sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("data/*/*.js"))
 
 

@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kunjungan Outlet</title>
+<title>ProjekGR3A</title>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@400;600;700;800&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
-<link rel="stylesheet" href="style.css?v=5e302737be">
+<link rel="stylesheet" href="style.css?v=71595a1dfa">
 <script>
 /* Program dipilih lewat alamat: #ahs, #lm, #beruang. Tanpa tanda, dibuka program yang terakhir dipakai. */
 (function () {
@@ -25,6 +25,7 @@
   <div class="hero-in">
     <nav class="prog" aria-label="Pilih program" id="prog"></nav>
     <div class="hero-text">
+      <p class="brand">ProjekGR3A</p>
       <h1 id="title">Memuat…</h1>
       <div class="hero-sum"><span class="hero-big" id="heroBig">0</span><span id="heroOf"></span></div>
       <p class="sync" id="syncNote" role="status"></p>
@@ -33,7 +34,7 @@
         <button class="btn" type="submit">Masuk</button>
       </form>
     </div>
-    <svg class="vessel" viewBox="0 0 120 180" aria-hidden="true" id="vessel"></svg>
+    <button class="scene-btn" id="scene" type="button"></button>
   </div>
   <div class="edge" aria-hidden="true">
     <svg class="b" viewBox="0 0 1200 46" preserveAspectRatio="none"><path d="M0 24Q75 0 150 24T300 24T450 24T600 24T750 24T900 24T1050 24T1200 24V46H0Z"/></svg>
@@ -170,7 +171,7 @@
   <div class="modal-box">
     <div class="modal-bar"><button class="modal-close" id="modalClose" type="button" aria-label="Tutup">×</button></div>
     <div id="modalBody"></div>
-    <div class="stamp" id="stamp" hidden><b></b></div>
+    <div class="stamp" id="stamp" hidden><div class="scene-win"></div><b></b></div>
   </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
@@ -180,9 +181,10 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" async></script>
 <script src="config.js?v=fcf7c13401"></script>
-<script src="programs.js?v=6fcae5cda1"></script>
+<script src="programs.js?v=7c20c7d4f8"></script>
+<script src="scenes.js?v=2620906776"></script>
 <script>
-window.VERSI = {"app.js": "5b369b57b4", "data/ahs/outlets.js": "9e6073373b", "data/beruang/hasil-dari-catatan.js": "3d0f97ecc6", "data/beruang/outlets.js": "328d6d5223", "data/lm/hasil-dari-catatan.js": "34ca981c4a", "data/lm/outlets.js": "e7805a1ad4", "build": "2a45285f31"};
+window.VERSI = {"app.js": "ab30a64d76", "data/ahs/outlets.js": "9e6073373b", "data/beruang/hasil-dari-catatan.js": "3d0f97ecc6", "data/beruang/outlets.js": "328d6d5223", "data/lm/hasil-dari-catatan.js": "34ca981c4a", "data/lm/outlets.js": "e7805a1ad4", "build": "d8fa112a7f"};
 /* Hanya data program yang dibuka yang dimuat. */
 (function () {
   PROGRAMS[PROGRAM].data.concat("app.js").forEach(function (f) {

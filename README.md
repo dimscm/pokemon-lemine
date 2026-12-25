@@ -1,4 +1,6 @@
-# Web kunjungan outlet: AHS, LM, dan Beruang
+# ProjekGR3A
+
+Kunjungan outlet AHS, LM, dan Beruang.
 
 Satu web statis untuk tiga program. Programnya dipilih di atas halaman atau lewat alamat:
 `#ahs`, `#lm`, `#beruang`. Semua fitur tersedia di ketiganya:
@@ -20,6 +22,7 @@ Google; bila suatu saat berhenti berfungsi, tombol Satelit tetap bisa dipakai.
 | --- | --- |
 | `programs.js` | perbedaan antar program: kolom, filter, alasan, tabel, grafik |
 | `app.js`, `style.css`, `index.html` | web, sama untuk semua program |
+| `scenes.js`, `img/` | adegan beranimasi di kepala halaman |
 | `config.js` | alamat Web App Apps Script tiap program |
 | `data/<program>/` | data outlet |
 | `apps-script/<PROGRAM>.gs` | skrip untuk Google Sheet tiap program |

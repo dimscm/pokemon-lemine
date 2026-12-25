@@ -274,7 +274,7 @@
   $("progInd").style.transform = `translateX(calc(${Object.keys(window.PROGRAMS).indexOf(KEY)} * (100% + 4px)))`;
   lsSet("kunjungan-program", KEY);
   $("title").textContent = P.title;
-  document.title = P.title;
+  document.title = `${P.tab} | ProjekGR3A`;
   function switchTo(k) {
     if (!window.PROGRAMS[k] || k === KEY) return;
     lsSet("kunjungan-program", k); // dipakai bila tanda # hilang
@@ -282,14 +282,25 @@
     setTimeout(() => location.reload(), calm ? 0 : 180);
   }
   addEventListener("hashchange", () => switchTo(location.hash.slice(1).toLowerCase()));
-  const wave = (a, y) => { let d = `M0 ${y}`; for (let x = 0; x < 360; x += 60) d += `q15 ${-a} 30 0t30 0`; return d + "V200H0Z"; };
-  (function vessel() {
-    const v = P.vessel;
-    $("vessel").innerHTML = `<clipPath id="cp"><path d="${v.shape}"/></clipPath><path d="${v.shape}" fill="var(--glass)"/><g clip-path="url(#cp)"><g id="lvl" style="transform:translateY(180px)">
-      <path class="wv b" d="${wave(9, 2)}" fill="var(--liquid2)" opacity=".6"/><path class="wv" d="${wave(8, 6)}" fill="var(--liquid)"/>
-      ${[34, 52, 70, 86, 61].map((x, i) => `<circle class="bub" cx="${x}" cy="${84 + i * 4}" r="${3 + (i % 3)}" fill="${v.bubble}" style="animation-delay:${-i * 0.83}s"/>`).join("")}</g></g>${v.cap}
-      <path d="${v.shape}" fill="none" stroke="var(--on)" stroke-width="4" stroke-linejoin="round"/>`;
-  })();
+  // Adegan di kepala halaman (scenes.js): bergerak sampai persentase sekarang, bereaksi saat diketuk.
+  const SC = window.SCENES[KEY], scene = $("scene");
+  scene.innerHTML = SC.html("k"); scene.setAttribute("aria-label", SC.label); SC.set(scene, 0); SC.start?.(scene);
+  let actT, scAt = 0, scTo = 0;
+  function act(el, ms = 2200) { el.classList.remove("act"); el.getBoundingClientRect(); el.classList.add("act"); clearTimeout(actT); actT = setTimeout(() => el.classList.remove("act"), ms); }
+  function sceneTo(k) {
+    const from = scAt, t0 = performance.now();
+    scTo = k;
+    if (calm) { scAt = k; SC.set(scene, k); return; }
+    act(scene);
+    const step = (t) => {
+      if (scTo !== k) return;
+      const q = Math.min(1, Math.max(0, (t - t0) / 2000));
+      scAt = from + (k - from) * (1 - (1 - q) ** 3); SC.set(scene, scAt);
+      if (q < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  scene.addEventListener("click", () => { act(scene); navigator.vibrate?.(30); });
   let shownBig = 0, bigTo = -1;
   function renderHero() {
     const n = outlets.filter(isVisited).length, k = outlets.length ? n / outlets.length : 0;
@@ -297,8 +308,7 @@
     if (S.loadedAt) { $("pct-" + KEY).textContent = pct(n, outlets.length) + " didatangi"; lsSet("kunjungan-persen-" + KEY, pct(n, outlets.length)); }
     if (n === bigTo) return;
     bigTo = n;
-    $("lvl").getBoundingClientRect();
-    $("lvl").style.transform = `translateY(${172 - (172 - P.vessel.top) * k}px)`;
+    sceneTo(k);
     const from = shownBig, t0 = performance.now(), end = () => { shownBig = n; $("heroBig").textContent = fmt.format(n); };
     if (calm) return end();
     const step = (t) => {
@@ -890,7 +900,11 @@
   }
   function celebrate(o, st, sending) {
     const s = $("stamp"), box = document.querySelector(".modal-box");
-    s.style.setProperty("--c", st.color); s.firstChild.textContent = st.short; s.hidden = false; $("modal").scrollTop = 0;
+    s.style.setProperty("--c", st.color); s.querySelector("b").textContent = st.short;
+    // Deal NOO dan CB: adegan programnya ikut merayakan.
+    const win = st.rank > 4, big = s.querySelector(".scene-win");
+    big.innerHTML = win ? SC.html("w") : "";
+    if (win) { SC.set(big, scAt); SC.start?.(big); act(big, 4000); navigator.vibrate?.([40, 40, 80]); } s.hidden = false; $("modal").scrollTop = 0;
     if (st.rank > 4 && !calm) {
       const r = box.getBoundingClientRect(), x = r.left + r.width / 2, y = Math.min(r.top + r.height / 2, innerHeight / 2);
       for (let i = 0; i < 22; i++) {
@@ -900,7 +914,7 @@
       }
     }
     sending.then((ok) => toast(ok ? `${nameOf(o)}: tersimpan di Google Sheet.` : S.needKey ? "Kode tim salah atau belum diisi. Isianmu aman di HP ini, masukkan kode di atas untuk mengirimnya." : "Belum bisa terkirim. Isianmu aman di HP ini dan dikirim otomatis saat ada sinyal."));
-    setTimeout(() => { if (current === o) closeModal(); if (activeTab === "map" && document.querySelector(".store-pop")) showStore(o); }, calm ? 700 : 1300);
+    setTimeout(() => { if (current === o) closeModal(); if (activeTab === "map" && document.querySelector(".store-pop")) showStore(o); }, calm ? 700 : st.rank > 4 ? 2100 : 1300);
   }
 
   // ---------- tambah / ubah / sembunyikan outlet ----------
